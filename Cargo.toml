@@ -1,10 +1,27 @@
 [package]
 name = "engine-word"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Peck、Pith、Pomelo 共用的 Word 引擎：读、生成、润色写回、排版、独立核对"
 license = "UNLICENSED"
 publish = false
+exclude = ["local/", "tools/", "samples/out/"]
+
+[features]
+default = []
+# 代码生成的样本文档（从 Pith docx-engine 的 fixture 搬来），测试和示例用
+samples = []
 
 [dependencies]
+quick-xml = "^0.42.0"
+roxmltree = "^0.21.2"
+zip = { version = "^9.4.1", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+serde_json = "^1.0.154"
+sha2 = "^0.11.1"
+
+[[example]]
+name = "make_samples"
+required-features = ["samples"]
