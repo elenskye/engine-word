@@ -4,7 +4,7 @@
 #![cfg(feature = "samples")]
 
 use engine_word::package::Package;
-use engine_word::samples;
+use engine_word::{Document, Format, samples, sniff};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -61,6 +61,17 @@ fn samples_match_pith_byte_for_byte() {
             "{name}：读进来直接写回和 Pith 不一样"
         );
         assert_eq!(again, bytes, "{name}：读进来直接写回应和原文件逐字节一样");
+    }
+}
+
+#[test]
+fn samples_open_as_word() {
+    for (name, pkg) in samples::all() {
+        let bytes = pkg.write().unwrap();
+        assert_eq!(sniff(&bytes), Format::Docx, "{name}");
+        let doc = Document::open(&bytes).unwrap_or_else(|e| panic!("{name}：{e}"));
+        assert_eq!(doc.main_part(), "word/document.xml");
+        assert!(doc.package().changed_parts().is_empty());
     }
 }
 

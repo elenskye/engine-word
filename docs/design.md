@@ -49,6 +49,7 @@
 | `not_docx` | 不是 Word 文件 | 换文件；旧格式只能读文字 |
 | `damaged` | 包或 XML 坏了 | 请用户在 Word 里打开另存 |
 | `locked` | 加了打开密码 | 请用户去掉密码 |
+| `unsupported` | Strict Open XML 等这一版读不了的 | 请用户在 Word 里另存为普通的 .docx |
 | `para_mismatch` | 段落编号处的开头和 `starts_with` 对不上 | 重新 `word_read` 再改 |
 | `not_editable` | 这一段不能改（域、内容控件、文本框、段内的制表符或换行……，原因写清） | 换一段，或请用户在 Word 里改 |
 | `verify_failed` | 写出后独立核对不过 | 不交文件；报告里写哪里不对 |
@@ -58,10 +59,15 @@
 
 ## 2. Rust 接口草案
 
-全部同步，纯 Rust 部分可以跨线程。
+全部同步，纯 Rust 部分可以跨线程。v0.2 Phase 2 已定的部分：
+
+- `Document::open(&bytes)`：.docx、.docm、.dotx、.dotm 都能开。正文部件按 `_rels/.rels` 的 officeDocument 关系找（没有这份关系时退回 `word/document.xml`），整份解析一遍，坏了当场报。`package()`、`into_package()`、`main_part()`。
+- `sniff(&bytes) -> Format`：只看文件头和部件名，App 拿它分流。`Format` = `Docx`、`Encrypted`、`Doc`、`Rtf`、`Odt`、`Pages`、`OtherZip`、`Unknown`。加密的 Word 是 OLE 复合文档、里面有 `EncryptedPackage`；.doc 有 `WordDocument`；只在字节里找这两个 UTF-16 的流名，不解析复合文档。
+- `Error`：`NotDocx { found: Format }`、`Damaged { part, detail }`、`Locked`、`Missing(部件)`、`Unsupported(说明)`、`Internal`，`kind()` 和下表的错误种类同名（`Missing` 也算 `damaged`）。`Display` 是一句中文，只带包里的部件名、不带文件路径；解析器的原话在 `detail()`，只进日志。Strict Open XML 报 `unsupported`，请用户另存为普通的 .docx。
+- `package::Package`、`xml::XmlDoc` 和 `package::{relationships, story_parts}` 照 Pith 原样公开，名字和字段不改，Pith 接入时直接换路径。
 
 ```rust
-let doc = Document::open(&bytes)?;          // NotDocx / Damaged / Locked 分开报
+let doc = Document::open(&bytes)?;          // NotDocx / Damaged / Locked 分开报（v0.2 Phase 2，已做）
 doc.outline();                              // Outline：标题树、样式用量、分节、表格
 doc.read(&ReadOptions { from: 1, limit: 200, parts, view: View::Marked })?;   // Vec<Para>，§4 的编号
 doc.text();                                 // 纯文字（知识库、规范文件用）

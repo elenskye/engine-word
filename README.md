@@ -2,7 +2,7 @@
 
 Peck、Pith、Pomelo 共用的 Word 引擎（Rust 库 + 给 Agent 的工具包 + 命令行）。App 把 .docx 交进来，拿回带编号的正文、找到的位置、生成或改好的新文件；Word 处理只维护这一份，界面、文件权限、业务数据各 App 自己管。
 
-> 现在是 **v0.1.0**：只有计划和骨架，还没有可用的接口。下一步 v0.2.0「底子与读」。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`。
+> 现在在做 **v0.2.0「底子与读」**：有了包和 XML 的底子（读进来不改直接写回，每个部件逐字节一样）、`Document::open`（不是 docx、损坏、加了密码分开报）、`sniff`（认格式）和样本文档；读、find、工具包还没有，还没发版，App 不要引用。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`。
 
 ## 要做到的
 
@@ -29,6 +29,18 @@ engine-word = { git = "https://github.com/elenskye/engine-word", tag = "v0.2.0" 
 
 ```bash
 ./scripts/check.sh
+```
+
+样本文档（feature `samples`）写到 `samples/out/`：
+
+```bash
+cargo run --example make_samples --features samples
+```
+
+真实副本的批量核对（只在本机，副本和对照放 `local/`，不进 Git）：
+
+```bash
+ENGINE_WORD_REAL=local cargo test --release --test real -- --ignored --nocapture
 ```
 
 规则见 `CLAUDE.md`（Codex 读 `AGENTS.md`，是同一份）。

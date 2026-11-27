@@ -1,0 +1,192 @@
+//! 真实副本的本机批量核对（不进 Git、默认不跑）：
+//!
+//!   ENGINE_WORD_REAL=local cargo test --test real -- --ignored --nocapture
+//!
+//! `ENGINE_WORD_REAL` 指向放真实副本的目录（递归找 .docx，旧格式只认格式）；对照默认在它下面的 `baseline/`
+//! （`tools/pith-baseline real` 写的，按相对路径 + `.json`），可用 `ENGINE_WORD_BASELINE` 另指。
+//!
+//! 每份 .docx 核对：认得出、打得开；读进来不改直接写回，每个部件的原压缩字节和解压后的字节都和原文件一样，
+//! 写出的文件和 Pith 的对照逐字节一样；每个 XML 部件解析后原样写回。
+
+use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
+
+use engine_word::package::Package;
+use engine_word::{Document, Error, Format, sniff, xml};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use zip::ZipArchive;
+
+fn hex(b: &[u8]) -> String {
+    Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+
+fn files(dir: &Path, skip: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    entries.sort();
+    for p in entries {
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        if p == skip || name.starts_with('.') || name.starts_with("~$") {
+            continue;
+        }
+        if p.is_dir() {
+            files(&p, skip, out);
+        } else {
+            out.push(p);
+        }
+    }
+}
+
+/// 每个部件：(名字, CRC, 原压缩字节)
+fn raw_entries(bytes: &[u8]) -> Vec<(String, u32, Vec<u8>)> {
+    let mut z = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    (0..z.len())
+        .filter_map(|i| {
+            let mut f = z.by_index_raw(i).unwrap();
+            if f.is_dir() {
+                return None;
+            }
+            let mut raw = Vec::new();
+            f.read_to_end(&mut raw).unwrap();
+            Some((f.name().unwrap().into_owned(), f.crc32(), raw))
+        })
+        .collect()
+}
+
+fn check_docx(bytes: &[u8], base: Option<&Value>, problems: &mut Vec<String>) -> String {
+    if sniff(bytes) != Format::Docx {
+        problems.push(format!("认成了 {:?}", sniff(bytes)));
+    }
+    if let Err(e) = Document::open(bytes) {
+        problems.push(format!("打不开：{e}（{:?}）", e.detail()));
+    }
+    let pkg = match Package::read(bytes) {
+        Ok(p) => p,
+        Err(e) => {
+            problems.push(format!("读不了包：{e}"));
+            return String::new();
+        }
+    };
+    let written = pkg.write().unwrap();
+    let back = Package::read(&written).unwrap();
+    let same_data = back.entries.len() == pkg.entries.len()
+        && back
+            .entries
+            .iter()
+            .zip(&pkg.entries)
+            .all(|(a, b)| a.name == b.name && a.data == b.data);
+    if !same_data {
+        problems.push("写回后部件内容变了".into());
+    }
+    if raw_entries(&written) != raw_entries(bytes) {
+        problems.push("写回后部件的原压缩字节变了".into());
+    }
+    let mut xml_parts = 0;
+    for e in pkg
+        .entries
+        .iter()
+        .filter(|e| e.name.ends_with(".xml") || e.name.ends_with(".rels"))
+    {
+        let Ok(s) = std::str::from_utf8(&e.data) else {
+            problems.push(format!("{} 不是 UTF-8", e.name));
+            continue;
+        };
+        match xml::parse(s) {
+            Ok(d) if d.to_xml() == s => xml_parts += 1,
+            Ok(_) => problems.push(format!("{} 解析后写回不一样", e.name)),
+            Err(err) => problems.push(format!("{} 解析失败：{:?}", e.name, err.detail())),
+        }
+    }
+    let mut note = format!("{} 个部件，{xml_parts} 个 XML 原样写回", pkg.entries.len());
+    match base {
+        None => note.push_str("；没有对照"),
+        Some(b) => {
+            let want: Vec<(String, String)> = b["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| (p[0].as_str().unwrap().into(), p[1].as_str().unwrap().into()))
+                .collect();
+            let got: Vec<(String, String)> = pkg
+                .entries
+                .iter()
+                .map(|e| (e.name.clone(), hex(&e.data)))
+                .collect();
+            if got != want {
+                problems.push("部件和 Pith 的对照不一样".into());
+            }
+            if hex(&written) != b["roundtrip"]["sha256"] {
+                problems.push("写回的文件和 Pith 的对照不一样".into());
+            }
+            note.push_str(if hex(&written) == hex(bytes) {
+                "；写回和原文件逐字节一样"
+            } else {
+                "；写回和原文件的压缩包外壳不同、部件一样"
+            });
+        }
+    }
+    note
+}
+
+#[test]
+#[ignore = "真实副本只在本机：ENGINE_WORD_REAL=<目录>"]
+fn real_files() {
+    let Some(root) = std::env::var_os("ENGINE_WORD_REAL").map(PathBuf::from) else {
+        panic!("先设 ENGINE_WORD_REAL=<放真实副本的目录>");
+    };
+    let baseline = std::env::var_os("ENGINE_WORD_BASELINE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("baseline"));
+    let mut list = Vec::new();
+    files(&root, &baseline, &mut list);
+    let mut failed = 0;
+    let mut docx = 0;
+    for f in &list {
+        let rel = f.strip_prefix(&root).unwrap();
+        let ext = f
+            .extension()
+            .map(|x| x.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let bytes = std::fs::read(f).unwrap();
+        let mut problems = Vec::new();
+        let note = match ext.as_str() {
+            "docx" | "docm" | "dotx" | "dotm" => {
+                docx += 1;
+                let base: Option<Value> =
+                    std::fs::read_to_string(baseline.join(format!("{}.json", rel.display())))
+                        .ok()
+                        .map(|s| serde_json::from_str(&s).unwrap());
+                check_docx(&bytes, base.as_ref(), &mut problems)
+            }
+            "doc" => {
+                if sniff(&bytes) != Format::Doc {
+                    problems.push(format!("认成了 {:?}", sniff(&bytes)));
+                }
+                if !matches!(
+                    Document::open(&bytes),
+                    Err(Error::NotDocx { found: Format::Doc })
+                ) {
+                    problems.push("应报旧版 .doc".into());
+                }
+                "旧版 .doc，认出了".into()
+            }
+            _ => continue,
+        };
+        if problems.is_empty() {
+            println!("✓ {}：{note}", rel.display());
+        } else {
+            failed += 1;
+            println!("✗ {}：{}", rel.display(), problems.join("；"));
+        }
+    }
+    println!("共 {} 份（.docx {docx} 份），不过 {failed} 份", list.len());
+    assert!(docx > 0, "{} 下没找到 .docx", root.display());
+    assert_eq!(failed, 0);
+}
