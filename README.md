@@ -1,0 +1,34 @@
+# engine-word
+
+Peck、Pith、Pomelo 共用的 Word 引擎（Rust 库 + 给 Agent 的工具包 + 命令行）。App 把 .docx 交进来，拿回带编号的正文、找到的位置、生成或改好的新文件；Word 处理只维护这一份，界面、文件权限、业务数据各 App 自己管。
+
+> 现在是 **v0.1.0**：只有计划和骨架，还没有可用的接口。下一步 v0.2.0「底子与读」。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`。
+
+## 要做到的
+
+- **读**：段落、样式、表格、脚注、分节，按段落编号给模型，带格式标记；结构摘要。
+- **找**：`word_find`，一个词或一句话，交回段落编号、在正文、表格格子还是脚注里、前后文。
+- **生成**：一份中性文档（或 Markdown）→ 真样式、真列表、真目录的 .docx。
+- **润色写回**：只改不同的字，格式原样，别的逐字节不变；直接改，不写修订。
+- **排版**：改样式和页面；按规范排版（分区、页眉页码、三线表、脚注编号）；写出前独立核对。
+- **1.0 之前还有**：批注、表格增删行列、图片、公式读成 LaTeX、页图（借 Word 导出 PDF）。
+- 旧格式（.doc、Pages）只读文字。
+
+Word 插件和引文留在 Pith。设计见 `docs/design.md`。
+
+## App 怎么引用
+
+钉 tag（发了第一个版本以后）：
+
+```toml
+[dependencies]
+engine-word = { git = "https://github.com/elenskye/engine-word", tag = "v0.2.0" }
+```
+
+## 开发
+
+```bash
+./scripts/check.sh
+```
+
+规则见 `CLAUDE.md`（Codex 读 `AGENTS.md`，是同一份）。

@@ -1,0 +1,10 @@
+[package]
+name = "engine-word"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Peck、Pith、Pomelo 共用的 Word 引擎：读、生成、润色写回、排版、独立核对"
+license = "UNLICENSED"
+publish = false
+
+[dependencies]

@@ -1,0 +1,204 @@
+# engine-word 设计稿
+
+> v0.1.0 计划。依据站主 2026-11-26、11-27 定的事（`docs/decisions/0001`）和引擎开发准则（`CLAUDE.md`「一」到「五」）。工具清单的格式、调用上下文、命中类型照 engine-core 的设计稿（`engine-core/docs/design.md`）。下面的接口是草案，各版本的 Phase 里定稿，公共接口的变化由本机 Claude 审。
+
+## 0. 现状
+
+两家各写了一套，Peck 现在不碰 Word。
+
+| | 读 | 生成 | 改 | 排版和核对 | 旧格式 |
+| --- | --- | --- | --- | --- | --- |
+| **Pith** `crates/docx-engine/`（约 6,500 行，不算引文） | `outline.rs`（477 行）：段落（样式、分节、表格里、含图、对齐、大纲级别）、样式用量、分节、表格；`doc_text` 读成纯文字（规范、模板、论文正文都用它） | `src-tauri/src/research/docx.rs`（315 行）：报告的 `render::Doc` 用 `Package` 拼成最小的 .docx（标题、表格、列表、超链接、书签和文档内跳转） | 不改正文（只改格式） | `format.rs`（1,171）按规范改样式、页面、清理冲突的直接格式；`structure.rs`（786）分区、页眉页码、奇数页起、三线表、脚注编号；`verify.rs`（891）、`verify_structure.rs`（588）用 roxmltree 独立核对；`plan.rs`、`spec.rs`、`checks.rs`、`report.rs` | 无 |
+| **Pomelo** `youzi/word.rs`（1,866 行） | `read_docx`：正文按「项」编号给模型（一段一项、一个表格一项），带格式标记（`#` 标题、`-` / `1.` 列表、`**粗**`、`*斜*`、`<u>下划线</u>`），标出不能改的原因 | `markdown_to_docx`：Markdown → .docx（标题 1–3、列表、表格、引用、代码、苹方），末尾「出处」；`modules/articles/docx.rs`（559 行）：见字如面的块 → .docx（两种样子、目录域、页眉页码、图片） | `edit_docx`：按字差映射到 run，只改不同的字，其余逐字节不变；`check` 先核对能不能改；`resume_from_template`：Seeker 的简历模板填空 | 无 | `youzi/office.rs`：.doc、.docx 经系统 `textutil` 读成纯文字（知识库）；Word 里嵌的图片按位置列给模型 |
+
+结论：
+- 底子（包、XML 树、原字节写回）和排版、核对取 **Pith**，它已经在真实论文上跑过、逐字节保真。
+- 给模型读的写法和润色写回取 **Pomelo**，柚子正式版在用。
+- 生成把 Pith 报告、Pomelo 回复、见字如面三处合成一个中性文档模型（§3）。
+
+留在 Pith、不进引擎的：
+- `crates/docx-engine/src/cite/`（约 2,900 行，引文）；
+- `vba.rs`、`template.rs`（Word 模板和宏）；
+- `src-tauri/src/word/`（2,914 行，插件桥接、本机服务、搜索窗、引文样式）；
+- `src-tauri/src/agent/`（排版 Agent：从要求文档提炼规范、生成计划）。
+
+## 1. 工具清单草案
+
+照 engine-core §1 的字段，一个工具一份 `tools/<名字>.json`。下表是草案，每个工具的说明、参数和例子在它那一版的 Phase 里写定。所有工具都是本机的：`cost` 是 `local`，`confirm` 是 `never`。改文件的工具只交回新文件的字节（`writes: new_bytes`），写回原处还是另存由 App 定，所以不用确认。
+
+| 工具 | 版本 | 做什么 | 主要参数 | 结果 | 影响 |
+| --- | --- | --- | --- | --- | --- |
+| `word_read` | v0.2 | 按段落编号读正文，带格式标记；表格、脚注、页眉页脚、批注分开列 | `file`、`from`（段落编号）、`limit`（默认 200 段）、`parts`（正文 / 脚注 / 页眉页脚 / 批注）、`view`（`marked` 带格式标记 / `plain` 纯文字） | 每段「[编号] 文字」，不能改的段标原因；太长给 `next` | 只读 |
+| `word_outline` | v0.2 | 结构摘要：标题树、样式用量、分节、表格、图片和公式的个数 | `file` | 摘要文字 + 结构数据 | 只读 |
+| `word_find` | v0.2 | 找一个词或一句话 | `file`、`query`、`parts`、`paras`（段落范围）、`max_hits`、`context` | 每处：段落编号、所在容器、段内位置、前后文 | 只读 |
+| `word_create` | v0.3 | 中性文档或 Markdown → 新的 .docx | `doc`（§3 的 JSON）或 `markdown`、`look`（样子：自带的几种，或 App 给的模板） | 新文件的字节 + 段数、页面设置 | 新字节 |
+| `word_edit` | v0.3 | 润色写回：给几段的新文字，只改不同的字 | `file`、`edits`（每项：`para`、`starts_with`、`text`；空文字 = 删段，空行 = 在后面加段） | 新文件的字节 + 改了哪几段、核对结果 | 新字节 |
+| `word_check` | v0.4 | 只检查不改：字数（Word 的算法）、关键词、参考文献条数和外文占比、图表是否按章编号 | `file`、`items` | 每项的结果，找不到就说找不到 | 只读 |
+| `word_style` | v0.4 | 改样式和页面：某个样式的字体、字号、行距、缩进；页边距、纸张、方向 | `file`、`styles`、`page` | 新文件的字节 + 改了什么 | 新字节 |
+| `word_format` | v0.4 | 按规范排版（含结构类：分区、页眉页码、奇数页起、三线表、脚注编号） | `file`、`spec`、`plan` | 新文件的字节 + 中文报告（改了什么、没处理什么、核对结果）；核对不过不交文件 | 新字节 |
+| `word_comment` | v0.6 | 列出批注（批在哪一段哪几个字）；在某段某几个字上加批注 | `file`、`add`（`para`、`starts_with`、`range`、`text`、`author`） | 批注列表，或新文件的字节 | 只读 / 新字节 |
+| `word_table` | v0.6 | 表格增删行列 | `file`、`table`、`insert_rows`、`delete_rows`、`insert_cols`、`delete_cols` | 新文件的字节 | 新字节 |
+| `word_image` | v0.6 | 替换、插入图片 | `file`、`replace`（第几张）或 `insert`（段落编号、位置）、`image`（文件）、`width_cm` | 新文件的字节 | 新字节 |
+| `word_math` | v0.6 | 把 Word 公式（OMML）读成 LaTeX | `file`、`paras` | 每个公式：段落编号、LaTeX、读不准的标出来 | 只读 |
+| `word_pages` | v0.6 | 页图：借 Word 导出 PDF，再交 engine-pdf 画；没装 Office 退回第一页缩略图 | `file`、`pages`、`max_side` | 每页一张图（附件）+ 页数；退回缩略图时说明 | 只读（Mac） |
+
+错误种类（除 engine-core 的通用种类外）：
+
+| 种类 | 什么时候 | 给模型的下一步 |
+| --- | --- | --- |
+| `not_docx` | 不是 Word 文件 | 换文件；旧格式只能读文字 |
+| `damaged` | 包或 XML 坏了 | 请用户在 Word 里打开另存 |
+| `locked` | 加了打开密码 | 请用户去掉密码 |
+| `para_mismatch` | 段落编号处的开头和 `starts_with` 对不上 | 重新 `word_read` 再改 |
+| `not_editable` | 这一段不能改（域、内容控件、文本框、段内的制表符或换行……，原因写清） | 换一段，或请用户在 Word 里改 |
+| `verify_failed` | 写出后独立核对不过 | 不交文件；报告里写哪里不对 |
+| `bad_spec` | 规范或计划不合格 | 照报错改规范 |
+| `office_missing` | 页图要 Word，但这台 Mac 没装 | 用退回的缩略图，或请用户装 Office |
+| `automation_denied` | 用户没给控制 Word 的权限 | 请用户在系统设置里允许 |
+
+## 2. Rust 接口草案
+
+全部同步，纯 Rust 部分可以跨线程。
+
+```rust
+let doc = Document::open(&bytes)?;          // NotDocx / Damaged / Locked 分开报
+doc.outline();                              // Outline：标题树、样式用量、分节、表格
+doc.read(&ReadOptions { from: 1, limit: 200, parts, view: View::Marked })?;   // Vec<Para>，§4 的编号
+doc.text();                                 // 纯文字（知识库、规范文件用）
+doc.find(&query, &FindScope { parts, paras })?;                             // Found<WordLoc>
+
+create::docx(&neutral::Doc, &Look)?;        // Vec<u8>（v0.3）
+neutral::from_markdown(md, &sources);       // Markdown → 中性文档（v0.3）
+edit::apply(&doc, &[Edit])?;                // (Vec<u8>, EditReport)，写出前核对（v0.3）
+format::apply(&doc, &Spec, &Plan)?;         // (Vec<u8>, Report)，写出前核对（v0.4）
+verify::compare(&before, &after, &Allowed)?;                                // Vec<Problem>
+
+legacy::text(path)?;                        // .doc 等旧格式（macOS）
+pages::render(path, &pages, max_side)?;     // 页图（macOS，v0.6）
+
+tools::Toolkit                              // 实现 engine_core::call::Toolkit
+```
+
+- 低层的 `package::Package`、`xml::XmlDoc` 也公开：Pith 的引文（留在 Pith）在它们上面读写内容控件和数据部件，接入后改用引擎的这两个类型。
+- `Error` 枚举，中文 `Display`，映射到 engine-core 的 `ToolError` 种类。
+
+## 3. 中性文档模型（v0.3）
+
+三处生成合成一份 `neutral::Doc`，App 交内容和样子，引擎负责写成 Word 认的 .docx（真样式、真列表编号、真目录域）。
+
+```text
+Doc   { title, meta: { subtitle, byline, date, tags }, blocks: [Block], look: Look }
+Block = Heading { level, inlines }
+      | Para { inlines, style? }
+      | List { ordered, items: [{ level, mark?, done?, inlines }] }
+      | Quote { label?, tint?, inlines }
+      | Code { lines }
+      | Table { head?, rows: [[cell inlines]] }
+      | Picture { image, width_pt, height_pt, caption? }
+      | Note { inlines }                 // 脚注式的小字
+      | Rule | Toc | PageBreak
+Inline = Text { t, bold, italic, underline, strike, code, sup, sub, highlight?, color? }
+       | Link { inlines, url } | Ref { text, bookmark } | Bookmark { name } | Footnote { inlines }
+       | Picture { image, width_pt, height_pt }
+Look  = 自带的几种（素净；Pomelo 的「柚儿园」「印刷」由 App 交颜色和字体）| App 给的模板 .docx（取它的样式）
+        + 纸张、页边距、页眉文字、页码、要不要目录
+```
+
+| 来源 | 换法 |
+| --- | --- |
+| Pith `research-engine::render::Doc`（标题、副标题、短答、各节；`Text`、`Strong`、`Ref`、`Link`、`Flag`、`Tag`；段落、两种列表、表格、引文、小标题） | 节标题 → `Heading`；`Ref` → `Ref` + 目标处的 `Bookmark`（结论里的数字点回事实表）；`Flag` → 醒目的 `Text` 加说明；`Tag` → 小字 |
+| Pomelo 回复的 Markdown + 出处 | `neutral::from_markdown`（照 `markdown_to_docx` 的解析：标题、列表两层、表格、引用、代码、行内粗斜代码、链接）；出处成文末一节 |
+| 见字如面的块（`h`、`p`、`li`、`quote`、`code`、`table`、`hr`、`pic`、`note`；run 的粗斜下划删除、代码、上标、高亮色、链接、行内图）+ 主题色 | 一一对应；主题色、字体进 `Look`；目录、页眉标题、页码进 `Look` |
+
+图片由 App 交字节（HEIC、WebP 这类先由 App 转成 JPEG；以后 engine-image 管）。公式、图表这类 App 画好的图也作 `Picture`。
+
+## 4. 读的编号和 find 的位置
+
+- **段落编号**：正文里每个 `w:p` 按文档顺序从 1 编号，表格里的也编，和 Pith `outline` 的 `index` 一致。Pith 排版计划里的锚点（段落编号 + 开头文字）不用改。
+- Pomelo 原来按「项」编号（一个表格算一项），接入时改成这套。读给模型时，表格整块列出，每格标「[编号]（第 r 行第 c 格）」，润色照样能改格子里的字。
+- 脚注、尾注、页眉页脚、批注各自编号，读的时候单独列，位置写成「脚注 3」「第 2 节页眉」「批注 5」。
+- `WordLoc { container, para, chars }`：
+  - `container`：`Body`、`Table { table, row, col }`、`Footnote { id }`、`Endnote { id }`、`Header { section, kind }`、`Footer { section, kind }`、`Comment { id }`；
+  - `para`：段落编号（容器里的）；
+  - `chars`：段内第几个字到第几个字，从 0 起。
+- find 给模型的写法：「第 37 段」「表格 2 第 3 行第 1 格（第 52 段）」「脚注 4」。
+- find 的单元是一段：按段落取文字（域代码不算、删除文字不算），交给 engine-core 的 `Finder`。范围参数 `parts`、`paras`。
+
+## 5. 润色写回（v0.3）
+
+照 Pomelo `edit_docx` 的做法：
+
+- 新旧文字按字求差，差异映射到 run 上：
+  - 没改的字留在原来的 run 里，格式不动；
+  - 插入的字跟旁边的字同一个格式；
+  - 粗、斜、下划线变了的地方才拆 run，其他属性照抄。
+- 标题级别、列表从文档自己的样式取（按名字找「标题 N」，附近列表段的编号）。
+- 新文字里有空行：在这一段后面加段，照抄这一段的段落属性，不带分节符。
+- 新文字是空的：删段。有书签、批注、图片、分节符的段不删。
+- 段内的制表符、换行有变化就拒绝（它们不在 run 的文字里）。
+- 表格保持行列，只改格子里的字。
+- 文件里别的东西（表格结构、图片、批注、样式）逐字节不变。
+
+**只直接改**：不写成 Word 修订，也不给前后对比，站主在 Word 里自己看。写出前用 `verify` 核对：
+
+- 只有点名的段落文字变了；
+- 别的段落、别的故事部件逐字相同；
+- 不该动的部件逐字节相同。
+
+核对不过就不交文件。实现搬到 Pith 的 `xml::XmlDoc` 可编辑树上，和排版用同一个底子；Pomelo 现在直接按字节区间改字符串，搬的时候改写法，行为照旧（§7 的对照测试保证）。
+
+## 6. 排版搬过来的边界（v0.4）
+
+| Pith docx-engine 的模块 | 去向 |
+| --- | --- |
+| `xml`、`package` | v0.2 进引擎（底子） |
+| `outline`（含 `doc_text`、`preview`）、`verify` | v0.2 进引擎 |
+| `format`、`structure`、`verify_structure`、`plan`、`spec`、`checks`、`report` | v0.4 进引擎 |
+| `fixture`、`spec/thesis-sample.json`（合成的规范） | v0.2 进引擎的 `samples` |
+| `main.rs`（命令行） | 不搬，换成引擎的命令行（`apply`、`verify` 变成 `word_format` 和核对） |
+| `cite/`、`vba`、`template` | 留在 Pith |
+
+- Pith 接入后（v0.5），`docx-engine` 只剩引文、宏、模板。
+- 它和 Pith 的排版 Agent、报告导出、正文读取都改成依赖 engine-word（git tag）。
+- 引文读写内容控件和数据部件，用引擎公开的 `package`、`xml`。
+- 规范（`Spec`）和计划（`Plan`）的 JSON 格式照搬，字段不改，Pith 存下的规范和计划照样能用。
+- 学校规范的具体内容（真实的那几份）是 Pith 的数据，不进引擎。
+
+## 7. 从两家搬什么、怎么核对旧行为
+
+| 什么时候 | 搬什么 | 怎么核对 |
+| --- | --- | --- |
+| v0.2 | Pith `xml`、`package`、`outline`、`verify`、`fixture` | 搬之前用 docx-engine 对样本和真实副本跑一遍：读进来直接写回的字节、`outline` 的 JSON、`doc_text`、`verify` 的结果，存成对照；搬完必须逐字节、逐字段一样 |
+| v0.3 | Pomelo `read_docx`、`edit_docx`、`check`、`markdown_to_docx`；Pith `research/docx.rs`；Pomelo `articles/docx.rs` | Pomelo 的测试用例搬过来：改写结果和原来逐字节一样（编号按 §4 换算）；生成的 .docx 用 `doc_text` 读回，内容和原来一样，样子在 Word 里看 |
+| v0.4 | Pith `format`、`structure`、`verify_structure`、`plan`、`spec`、`checks`、`report` | docx-engine 的 `tests/`（format、structure、w5_layout、plan、outline）搬过来照样过；真实论文副本排一遍，输出和 docx-engine 逐字节一样 |
+| v0.5 接 Pith | 换依赖 | Pith 的排版 Agent 在真实论文上排出的文件和换之前逐字节一样；Word 插件、引文照常；Pith `CLAUDE.md` 规则 4 改成「润色直接改、不给前后对比」 |
+| v0.7 接 Pomelo | 换 `word.rs`、`articles/docx.rs`、`office.rs` 的 .doc | 柚子读、改、生成照常；见字如面导出在 Word 里看起来和以前一样；Seeker 的简历模板填空能用 `word_edit` 表达就换，不能就留在 Pomelo（接入时定） |
+
+**回退**：引擎有问题，App 把 tag 改回上一版。接入本身有问题，装回 App 的上一版，或 `git revert` 接入那几笔。不在 App 里留新旧两套。
+
+## 8. 样本和真实文件
+
+- **生成的样本**（`samples` feature，能提交）：
+  - 搬 docx-engine 的 `fixture::build`：三级标题、目录域、脚注尾注、批注、修订、代码块、合并单元格表格、图片、公式、SEQ 题注、交叉引用、编号列表、横向分节、页眉页脚、内容控件，样式 ID 仿中文版 Word；
+  - 搬 `build_real_like`、`build_thesis_like`；
+  - Pomelo 测试里拼的几种（简历、计划表、长文）也收进来。
+- **真实文件**（只在本机 `local/`，不进 Git）：
+  - Pith `local/real-thesis/` 的副本（学校规范、两份真实论文和它们的计划）；
+  - 站主另给的 Word 存过的文档。
+  - 批量核对标 `#[ignore]`，用环境变量 `ENGINE_WORD_REAL=<目录>` 指过去，手动跑。
+
+## 9. Mac 专属
+
+| 什么 | 怎么做 | 没有时 |
+| --- | --- | --- |
+| .doc（以及 .rtf、.odt）的文字 | 系统 `/usr/bin/textutil -convert txt -stdout` | 非 Mac 交 `Unsupported` |
+| Pages 的文字 | v0.2 Phase 4 定：借装着的 Pages 导出 .docx 再读，或说明读不了 | 说明读不了 |
+| 页图 | 借装着的 Word（AppleScript，不开窗口）导出 PDF，再交 engine-pdf 画；Word 的沙盒对文件位置有限制，导出走临时目录 | 没装 Office：系统快速查看的第一页缩略图；没给控制 Word 的权限：`automation_denied` |
+
+## 10. 还没定的
+
+- §4 的编号用 Pith 的段落编号（表格里的也编），Pomelo 接入时跟着改。这是 Claude 定的，审稿时再看一眼。
+- Pages 怎么读（v0.2 Phase 4）。
+- 页图要不要直接依赖 engine-pdf（feature `pages`），还是只交回 PDF 字节、由 App 交给 engine-pdf（v0.6 定；倾向前者，App 少接一次线）。
+- 中性文档的 `Look` 自带几种、字体怎么挑（v0.3）。
+- Seeker 的简历模板填空归谁（v0.7）。
