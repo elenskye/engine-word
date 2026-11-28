@@ -36,8 +36,16 @@ pub enum Error {
     Locked,
     /// 文档缺少要用的部件（包内路径）
     Missing(String),
+    /// 排版计划或规范不合格；内容是一句中文说明
+    BadSpec(String),
     /// 这个版本或这台机器做不到；内容是一句中文说明
     Unsupported(String),
+    /// 要借的 App 这台 Mac 没装（如读 Pages 文稿要 Pages）
+    AppMissing(&'static str),
+    /// 用户没给控制那个 App 的权限（系统设置 → 隐私与安全性 → 自动化）
+    AutomationDenied(&'static str),
+    /// 借系统或别的 App 做的事没在时限内做完；内容是做的什么
+    Timeout(&'static str),
     /// 引擎自己的错（写内存里的压缩包失败之类），不该出现
     Internal(String),
 }
@@ -49,7 +57,11 @@ impl Error {
             Error::NotDocx { .. } => "not_docx",
             Error::Damaged { .. } | Error::Missing(_) => "damaged",
             Error::Locked => "locked",
+            Error::BadSpec(_) => "bad_spec",
             Error::Unsupported(_) => "unsupported",
+            Error::AppMissing(_) => "app_missing",
+            Error::AutomationDenied(_) => "automation_denied",
+            Error::Timeout(_) => "timeout",
             Error::Internal(_) => "internal",
         }
     }
@@ -96,7 +108,14 @@ impl fmt::Display for Error {
             Error::Damaged { part: None, .. } => f.write_str("文件损坏：压缩包读不出来"),
             Error::Locked => f.write_str("这份 Word 文件加了打开密码，打不开"),
             Error::Missing(p) => write!(f, "文档缺少部件：{p}"),
+            Error::BadSpec(why) => write!(f, "排版计划有误：{why}"),
             Error::Unsupported(why) => f.write_str(why),
+            Error::AppMissing(app) => write!(f, "这台 Mac 没装 {app}"),
+            Error::AutomationDenied(app) => write!(
+                f,
+                "没有控制 {app} 的权限：请在「系统设置 → 隐私与安全性 → 自动化」里允许"
+            ),
+            Error::Timeout(what) => write!(f, "{what}没在时限内做完"),
             Error::Internal(_) => f.write_str("引擎内部出错"),
         }
     }

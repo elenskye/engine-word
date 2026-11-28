@@ -6,16 +6,27 @@
 //! （`tools/pith-baseline real` 写的，按相对路径 + `.json`），可用 `ENGINE_WORD_BASELINE` 另指。
 //!
 //! 每份 .docx 核对：认得出、打得开；读进来不改直接写回，每个部件的原压缩字节和解压后的字节都和原文件一样，
-//! 写出的文件和 Pith 的对照逐字节一样；每个 XML 部件解析后原样写回。
+//! 写出的文件和 Pith 的对照逐字节一样；每个 XML 部件解析后原样写回（Phase 2）。
+//! `outline`、`doc_text`、`verify::snapshot`、计划预览和 Pith 的对照逐字段一样；「读」的编号和纯文字和
+//! `outline` 一样，脚注、页眉页脚、批注都读得出（Phase 3）。.doc 认得出，macOS 上用 textutil 读得出字（Phase 4）。
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
 use engine_word::package::Package;
-use engine_word::{Document, Error, Format, sniff, xml};
+use engine_word::plan::Plan;
+use engine_word::read::{Parts, ReadOptions};
+use engine_word::{Document, Error, Format, outline, sniff, verify, xml};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
+
+/// Pith `tests/outline.rs` 里的计划，对照的 preview 是用它生成的
+const PLAN: &str = r#"{
+  "style_map": { "Normal (Web)": "Normal", "p1": "Normal" },
+  "paragraph_rules": [ { "pattern": "^(图|表)\\s*\\d+(\\s|：)", "max_chars": 40, "style": "caption" } ],
+  "protect_sections": [1]
+}"#;
 
 fn hex(b: &[u8]) -> String {
     Sha256::digest(b)
@@ -130,7 +141,62 @@ fn check_docx(bytes: &[u8], base: Option<&Value>, problems: &mut Vec<String>) ->
             } else {
                 "；写回和原文件的压缩包外壳不同、部件一样"
             });
+            // Phase 3：结构摘要、纯文字、快照、预览逐字段一样
+            let o = outline::read(&pkg).unwrap();
+            let plan = Plan::from_json(PLAN).unwrap();
+            for (what, got) in [
+                ("outline", serde_json::to_value(&o).unwrap()),
+                ("doc_text", Value::String(outline::doc_text(&pkg).unwrap())),
+                (
+                    "snapshot",
+                    serde_json::to_value(verify::snapshot(&pkg).unwrap()).unwrap(),
+                ),
+                (
+                    "preview",
+                    serde_json::to_value(outline::preview(&o, &plan)).unwrap(),
+                ),
+            ] {
+                if got != b[what] {
+                    problems.push(format!("{what} 和 Pith 的对照不一样"));
+                }
+            }
         }
+    }
+    // Phase 3：读
+    if let Ok(doc) = Document::open(bytes) {
+        let o = doc.outline().unwrap();
+        let r = doc
+            .read(&ReadOptions {
+                limit: usize::MAX / 2,
+                parts: Parts::ALL,
+                ..Default::default()
+            })
+            .unwrap();
+        let same = r.paras.len() == o.paragraphs.len()
+            && r.paras
+                .iter()
+                .zip(&o.paragraphs)
+                .all(|(p, q)| p.para == q.index && p.plain == q.text && p.style == q.style);
+        if !same {
+            problems.push("读的编号或文字和 outline 不一样".into());
+        }
+        let fixed = r
+            .paras
+            .iter()
+            .filter(|p| p.fixed.is_some_and(|f| f != "空段"))
+            .count();
+        let _ = std::fmt::Write::write_fmt(
+            &mut note,
+            format_args!(
+                "；读 {} 段（不能改 {fixed}）、表格 {}、脚注 {}、页眉页脚 {}、批注 {}，{} 字",
+                r.total,
+                o.tables,
+                r.counts.footnotes + r.counts.endnotes,
+                r.counts.headers,
+                r.counts.comments,
+                r.to_text().chars().count()
+            ),
+        );
     }
     note
 }

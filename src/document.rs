@@ -1,13 +1,17 @@
 //! 打开 Word 文件：先认格式，再分开报不是 docx、损坏、加了密码。
 //!
 //! 认格式只看文件头和压缩包里的部件名（`sniff`）；`Document::open` 再把正文部件整份解析一遍，坏了当场报。
+//! 打开以后的读、结构摘要、纯文字、快照都在 `Document` 上。
 
 use std::io::{Cursor, Read};
 
 use zip::ZipArchive;
 
 use crate::error::{Error, Format, Result};
+use crate::outline::{self, Outline};
 use crate::package::{Package, relationships};
+use crate::read::{self, ReadOptions, Reading};
+use crate::verify::{self, Snapshot};
 use crate::{NS_W, xml};
 
 const CFB_MAGIC: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
@@ -79,6 +83,26 @@ impl Document {
     /// 正文部件在包里的路径，几乎总是 `word/document.xml`
     pub fn main_part(&self) -> &str {
         &self.main
+    }
+
+    /// 结构摘要：段落、样式用量、分节、表格（`outline::read`）
+    pub fn outline(&self) -> Result<Outline> {
+        outline::read(&self.pkg)
+    }
+
+    /// 读成纯文字：一段一行，表格一行一行、单元格用「 | 」隔开（`outline::doc_text`；知识库、规范文件用）
+    pub fn text(&self) -> Result<String> {
+        outline::doc_text(&self.pkg)
+    }
+
+    /// 按段落编号读给模型（设计稿 §4）
+    pub fn read(&self, opts: &ReadOptions) -> Result<Reading> {
+        read::read(&self.pkg, opts)
+    }
+
+    /// 各故事部件的文字和结构、各部件的摘要（`verify::snapshot`），改文件前后比对用
+    pub fn snapshot(&self) -> Result<Snapshot> {
+        verify::snapshot(&self.pkg)
     }
 }
 

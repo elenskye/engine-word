@@ -1,23 +1,30 @@
 //! engine-word：Peck、Pith、Pomelo 共用的 Word 引擎。
 //!
-//! v0.2.0 在做（「底子与读」）：现在有包和 XML 的底子（没改的部件、标签、文字按原字节写回）、
-//! 打开时分开报不是 docx、损坏、加了密码，以及 `samples` feature 下的样本文档。
-//! 设计见 `docs/design.md`，版本见 `ROADMAP.md`。
+//! v0.2.0 在做（「底子与读」）。设计见 `docs/design.md`，版本见 `ROADMAP.md`。
 //!
-//! - `document`：`Document::open`、`sniff`（认格式）
+//! - `document`：`Document::open`（不是 docx、损坏、加了密码分开报）、`sniff`（认格式）
+//! - `read`：按段落编号读给模型，带格式标记；脚注、页眉页脚、批注分开列
+//! - `outline`：结构摘要（段落、样式用量、分节、表格）、`doc_text`、排版计划的预览
+//! - `verify`：用另一个解析器抽取各部件的文字和结构，比对前后
+//! - `plan`：排版计划的格式（v0.4 的排版用，`outline::preview` 也用）
 //! - `package`：.docx 的 OPC 压缩包，没改的部件按原压缩字节复制
 //! - `xml`：可编辑的 XML 树，没改的标签和文字按原字节写回
 //! - `samples`（feature `samples`）：代码生成的样本文档
 
 pub mod document;
 pub mod error;
+pub mod outline;
 pub mod package;
+pub mod plan;
+pub mod read;
 #[cfg(feature = "samples")]
 pub mod samples;
+pub mod verify;
 pub mod xml;
 
 pub use document::{Document, sniff};
 pub use error::{Error, Format, Result};
+pub use read::{ReadOptions, Reading, View};
 
 /// 引擎版本，和 `Cargo.toml` 一致。
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

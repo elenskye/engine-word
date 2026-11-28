@@ -4,14 +4,23 @@
 //!   pith-baseline real <输入目录> <输出目录>     真实副本：目录下所有 .docx（递归），按相对路径写 <路径>.json
 //!
 //! 每份对照：整份文件和各部件（解压后）的 SHA-256、读进来不改直接写回的 SHA-256、
-//! outline 的 JSON、doc_text、verify 的 snapshot、写回前后 compare 的结果。
+//! outline 的 JSON、doc_text、verify 的 snapshot、写回前后 compare 的结果，
+//! 以及用 Pith `tests/outline.rs` 里那份计划（`PLAN`）跑的 `outline::preview`。
 
 use std::path::{Path, PathBuf};
 
 use docx_engine::package::Package;
+use docx_engine::plan::Plan;
 use docx_engine::{fixture, outline, verify};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+/// Pith `tests/outline.rs` 里的计划
+const PLAN: &str = r#"{
+  "style_map": { "Normal (Web)": "Normal", "p1": "Normal" },
+  "paragraph_rules": [ { "pattern": "^(图|表)\\s*\\d+(\\s|：)", "max_chars": 40, "style": "caption" } ],
+  "protect_sections": [1]
+}"#;
 
 fn hex(b: &[u8]) -> String {
     Sha256::digest(b)
@@ -52,6 +61,7 @@ fn baseline(bytes: &[u8]) -> Value {
         "roundtrip": { "sha256": hex(&written), "same_parts": same_parts },
         "doc_text": ok_or_err(outline::doc_text(&pkg).map(Value::String)),
         "outline": ok_or_err(outline::read(&pkg).map(|o| serde_json::to_value(o).unwrap())),
+        "preview": ok_or_err(outline::read(&pkg).map(|o| serde_json::to_value(outline::preview(&o, &Plan::from_json(PLAN).unwrap())).unwrap())),
         "snapshot": ok_or_err(snap_before.map(|s| serde_json::to_value(s).unwrap())),
         "compare_roundtrip": compare,
     })
