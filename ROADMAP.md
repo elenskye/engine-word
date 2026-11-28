@@ -1,6 +1,6 @@
 # ROADMAP
 
-现在：**v0.2.0 底子与读**，Phase 1–4 完成（本机 Claude 直接做的，站主 2026-11-27、11-28 说），下一步 Phase 5「工具包和 find」（engine-core v0.2.0 已打 tag）。
+现在：**v0.2.0 底子与读**已发（tag `v0.2.0`，2026-11-28；Phase 1–6 都是本机 Claude 直接做的，站主 2026-11-27、11-28 说）。下一版 v0.3.0「生成与润色」，开工前细化 Phase 表、站主看过再做。
 
 分工见 `CLAUDE.md`「二」：Codex 在本机实施，本机 Claude 审核、commit、打 tag；云端 Claude 不做本引擎。设计见 `docs/design.md`，范围见 `docs/decisions/0001`。
 
@@ -9,7 +9,7 @@
 | 版本 | 内容 | 在哪个仓库 | 状态 |
 | --- | --- | --- | --- |
 | v0.1.0 | 计划、设计稿、骨架 | engine-word | 完成（没打 tag） |
-| v0.2.0 | **底子与读**：包和 XML 原字节保留；读段落、样式、表格、脚注、分节，按编号给模型；结构摘要；独立核对；`word_find`；.doc 等旧格式只读文字；工具包和命令行 | engine-word | 在做：Phase 1–4 完成 |
+| v0.2.0 | **底子与读**：包和 XML 原字节保留；读段落、样式、表格、脚注、分节，按编号给模型；结构摘要；独立核对；`word_find`；.doc 等旧格式只读文字；工具包和命令行 | engine-word | 完成（tag `v0.2.0`） |
 | v0.3.0 | **生成与润色**：中性文档 → .docx（Pith 报告、Pomelo 回复、见字如面三处合一）；Markdown → 中性文档；润色写回（只改不同的字，直接改、不写修订） | engine-word | 大纲 |
 | v0.4.0 | **排版与样式**：改样式和页面；按规范排版和结构类排版；结构核对；只检查的项（从 Pith 搬，放在接 Pith 之前，好让 Pith 一次换掉 docx-engine 的通用部分） | engine-word | 大纲 |
 | v0.5.0 | **接 Pith**：docx-engine 的通用部分换成引擎，排出的文件逐字节对出不变；插件和引文改用引擎的 `package`、`xml`；Pith `CLAUDE.md` 规则 4 改成「润色直接改、不给前后对比」 | Pith 为主，引擎补接口 | 大纲 |
@@ -19,9 +19,9 @@
 
 每一版都是「新增功能」：分 Phase，只在最后一个 Phase 收尾时打 tag。App 那边每次接入是它自己的一个版本，程度到时问站主。同一个 App 一次只接一个引擎（engine-pdf、engine-web 也在接 Pith、Pomelo），撞上了就并进 App 的同一个版本。
 
-## v0.2.0 底子与读（在做）
+## v0.2.0 底子与读（完成）
 
-Codex 照下表一个 Phase 一个 Phase 做，每个 Phase 做完写 `HANDOFF.md`，本机 Claude 审过再进下一个（Phase 1–4 由本机 Claude 直接做，站主 2026-11-27、11-28 说）。Phase 1–4 不依赖 engine-core，可以先做；Phase 5 要等 engine-core 发出 v0.2.0 的 tag。
+原计划 Codex 一个 Phase 一个 Phase 做、本机 Claude 审；实际全部由本机 Claude 直接做（站主 2026-11-27、11-28 说）。
 
 | Phase | 做什么 | 做完的样子 | 状态 |
 | --- | --- | --- | --- |
@@ -29,8 +29,8 @@ Codex 照下表一个 Phase 一个 Phase 做，每个 Phase 做完写 `HANDOFF.m
 | 2 包与 XML 底子 | 搬 `package`（没改的部件按原压缩字节复制）、`xml`（没改的标签和文字按原字节写回）；`Error` 枚举（中文 `Display`）；打开时分开报不是 docx、损坏、加了密码 | 样本和真实副本读进来不改直接写回，每个部件逐字节一样，和对照一致 | 完成：31 份真实 .docx、3 份样本都过；Word 存的文件压缩包外壳不同、每个部件的原压缩字节一样 |
 | 3 读和独立核对 | 搬 `outline`（含 `doc_text`、`preview`）、`verify`（`snapshot`、`compare`、`may_change`）；按设计稿 §4 的编号出「读」：段落带格式标记（照 Pomelo `read_docx` 的写法），表格整块列出、每格带编号，脚注、页眉页脚、批注分开列；不能改的段标原因（照 Pomelo 的规则） | `outline` 的 JSON、`doc_text` 和对照逐字段一样；Pomelo `read_docx` 在它的测试样本上读出的文字，引擎读出来内容一样（编号按新规矩） || 完成（`a73adc9`）：`outline`、`doc_text`、`snapshot`、计划预览在 3 份样本、32 份真实 .docx 上和 Pith 逐字段一样；Pomelo 的 3 个测试样本读出来内容一样；读的写法见设计稿 §4（`plan` 跟着 `preview` 先搬了） |
 | 4 旧格式只读 | macOS 用 `textutil` 读 .doc（.rtf、.odt 顺带）；定下 Pages 怎么读（写成决定）；非 Mac 交 `Unsupported` | .doc 样本读出字；`cargo check --target aarch64-unknown-linux-gnu` 过 || 完成：Pages 借装着的 Pages 导出（`decisions/0003`）；3 份真实 .doc 读出来和以前 textutil 转的逐字一样；Linux 的 clippy 进了 `check.sh` |
-| 5 工具包和 find（engine-core v0.2.0 已打 tag） | 钉 engine-core 的 tag；`tools/word_read.json`、`word_outline.json`、`word_find.json`（说明、参数、出错、例子）；`Toolkit` 实现；`src/bin/engine-word.rs` 命令行；`word_find`（设计稿 §4 的位置，域代码和删除文字不算）；`docs/toolkit.md` 定稿 | 清单过 engine-core 的自检；命令行 `tools`、`describe`、`call` 跑通；find 在样本上整句、按词、简繁、全角、表格格子里、脚注里都命中，位置对 | |
-| 6 收尾 | README、`CHANGELOG.md`、`HANDOFF.md`；真实副本批量核对一遍（读、写回、核对） | `./scripts/check.sh` 过；打 tag `v0.2.0` | |
+| 5 工具包和 find | 钉 engine-core 的 tag；`tools/word_read.json`、`word_outline.json`、`word_find.json`（说明、参数、出错、例子）；`Toolkit` 实现；`src/bin/engine-word.rs` 命令行；`word_find`（设计稿 §4 的位置，域代码和删除文字不算）；`docs/toolkit.md` 定稿 | 清单过 engine-core 的自检；命令行 `tools`、`describe`、`call` 跑通；find 在样本上整句、按词、简繁、全角、表格格子里、脚注里都命中，位置对 | 完成（`9b69aaa`）：钉 engine-core `v0.4.1`；三个工具都收 .doc、.rtf、.odt、Pages（站主定，`decisions/0004`）；分页加了 `max_chars`，脚注、批注跟着正文走；不能改的原因写出是哪种域、跨段的域也算；顺手修了 HANDOFF 留的三件（正文部件不叫 document.xml、坏 .doc 认不出、加密 .docx 只拿拼的测过） |
+| 6 收尾 | README、`CHANGELOG.md`、`HANDOFF.md`；真实副本批量核对一遍（读、写回、核对） | `./scripts/check.sh` 过；打 tag `v0.2.0` | 完成：53 份真实副本全过（含工具包：一页页读完、随机截句去找、结构摘要）；打了 tag `v0.2.0` |
 
 ## 之后的版本（大纲，开工前细化成 Phase 表、站主看过再做）
 
@@ -45,7 +45,7 @@ Codex 照下表一个 Phase 一个 Phase 做，每个 Phase 做完写 `HANDOFF.m
 
 要站主亲自看、亲自做的，不挡开发：
 
-- [ ] v0.2.0：生成的样本（`cargo run --example make_samples --features samples`，在 `samples/out/`）在 Word 里打开，不弹「修复」；读一份真实论文副本，编号和格式标记读起来对（Phase 5 之前用 `cargo run --example read -- <文件.docx>`，之后用 `engine-word call word_read`）。
+- [ ] v0.2.0：生成的样本（`cargo run --example make_samples --features samples`，在 `samples/out/`）在 Word 里打开，不弹「修复」；读一份真实论文副本（`cargo run --example read -- <文件.docx>`，或 `cargo run --bin engine-word -- call word_read '{"file":"<文件>"}'`），编号和格式标记读起来对，「不能改」标得合理（参考文献表、引文、目录）；`word_find` 找几句论文里的话，位置对。
 - [ ] v0.3.0：生成的报告、回复、文章在 Word 里看样子；润色过的文件在 Word 里只变了要改的字。
 - [ ] v0.4.0：一份真实论文副本按规范排完，在 Word 里看页眉页码、三线表、标题。
 - [ ] v0.5.0：Pith 里排版 Agent 排同一份论文，结果和以前一样；Word 插件、引文照常。
