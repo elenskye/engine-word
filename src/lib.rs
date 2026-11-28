@@ -6,6 +6,7 @@
 //! - `read`：按段落编号读给模型，带格式标记；脚注、页眉页脚、批注分开列
 //! - `outline`：结构摘要（段落、样式用量、分节、表格）、`doc_text`、排版计划的预览
 //! - `verify`：用另一个解析器抽取各部件的文字和结构，比对前后
+//! - `legacy`：.doc、.rtf、.odt、Pages 只读文字（借 macOS 的 textutil 和 Pages）
 //! - `plan`：排版计划的格式（v0.4 的排版用，`outline::preview` 也用）
 //! - `package`：.docx 的 OPC 压缩包，没改的部件按原压缩字节复制
 //! - `xml`：可编辑的 XML 树，没改的标签和文字按原字节写回
@@ -13,6 +14,7 @@
 
 pub mod document;
 pub mod error;
+pub mod legacy;
 pub mod outline;
 pub mod package;
 pub mod plan;

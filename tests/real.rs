@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use engine_word::package::Package;
 use engine_word::plan::Plan;
 use engine_word::read::{Parts, ReadOptions};
-use engine_word::{Document, Error, Format, outline, sniff, verify, xml};
+use engine_word::{Document, Error, Format, legacy, outline, sniff, verify, xml};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
@@ -47,7 +47,8 @@ fn files(dir: &Path, skip: &Path, out: &mut Vec<PathBuf>) {
         if p == skip || name.starts_with('.') || name.starts_with("~$") {
             continue;
         }
-        if p.is_dir() {
+        // 文件夹式的 Pages 包算一份文件
+        if p.is_dir() && p.extension().is_none_or(|x| x != "pages") {
             files(&p, skip, out);
         } else {
             out.push(p);
@@ -201,6 +202,46 @@ fn check_docx(bytes: &[u8], base: Option<&Value>, problems: &mut Vec<String>) ->
     note
 }
 
+/// Phase 4：旧格式和 Pages 读得出字（macOS）。同名的 .txt（Pith 以前用 textutil 转的）在的话，读出来要逐字一样；
+/// Pages 导出的 .docx 要打得开、读得了。
+fn check_legacy(f: &Path, list: &[PathBuf], problems: &mut Vec<String>) -> String {
+    if !cfg!(target_os = "macos") {
+        return "不是 macOS，跳过".into();
+    }
+    let t = match legacy::text_at(f) {
+        Ok(t) => t,
+        Err(e) => {
+            problems.push(format!("读不出字：{e}（{:?}）", e.detail()));
+            return String::new();
+        }
+    };
+    if t.text.trim().is_empty() {
+        problems.push("读出来是空的".into());
+    }
+    let mut note = format!("{:?}，读出 {} 字", t.format, t.text.chars().count());
+    let stem = f.file_stem().unwrap().to_string_lossy().to_string();
+    if let Some(txt) = list.iter().find(|p| {
+        p.file_name()
+            .is_some_and(|n| n.to_string_lossy() == format!("{stem}.txt"))
+    }) {
+        if std::fs::read_to_string(txt).unwrap() == t.text {
+            note.push_str("，和同名 .txt 逐字一样");
+        } else {
+            problems.push("和同名 .txt 不一样".into());
+        }
+    }
+    if t.format == Format::Pages {
+        match legacy::pages_to_docx_at(f).and_then(|d| Document::open(&d)) {
+            Ok(doc) => {
+                let r = doc.read(&ReadOptions::default()).unwrap();
+                note.push_str(&format!("，导出的 .docx 读出 {} 段", r.total));
+            }
+            Err(e) => problems.push(format!("导出的 .docx 打不开：{e}")),
+        }
+    }
+    note
+}
+
 #[test]
 #[ignore = "真实副本只在本机：ENGINE_WORD_REAL=<目录>"]
 fn real_files() {
@@ -220,10 +261,10 @@ fn real_files() {
             .extension()
             .map(|x| x.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        let bytes = std::fs::read(f).unwrap();
         let mut problems = Vec::new();
         let note = match ext.as_str() {
             "docx" | "docm" | "dotx" | "dotm" => {
+                let bytes = std::fs::read(f).unwrap();
                 docx += 1;
                 let base: Option<Value> =
                     std::fs::read_to_string(baseline.join(format!("{}.json", rel.display())))
@@ -232,6 +273,7 @@ fn real_files() {
                 check_docx(&bytes, base.as_ref(), &mut problems)
             }
             "doc" => {
+                let bytes = std::fs::read(f).unwrap();
                 if sniff(&bytes) != Format::Doc {
                     problems.push(format!("认成了 {:?}", sniff(&bytes)));
                 }
@@ -241,8 +283,9 @@ fn real_files() {
                 ) {
                     problems.push("应报旧版 .doc".into());
                 }
-                "旧版 .doc，认出了".into()
+                check_legacy(f, &list, &mut problems)
             }
+            "pages" => check_legacy(f, &list, &mut problems),
             _ => continue,
         };
         if problems.is_empty() {

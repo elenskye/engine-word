@@ -2,7 +2,7 @@
 
 Peck、Pith、Pomelo 共用的 Word 引擎（Rust 库 + 给 Agent 的工具包 + 命令行）。App 把 .docx 交进来，拿回带编号的正文、找到的位置、生成或改好的新文件；Word 处理只维护这一份，界面、文件权限、业务数据各 App 自己管。
 
-> 现在在做 **v0.2.0「底子与读」**：有了包和 XML 的底子（读进来不改直接写回，每个部件逐字节一样）、`Document::open`（不是 docx、损坏、加了密码分开报）、`sniff`（认格式）和样本文档；读、find、工具包还没有，还没发版，App 不要引用。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`。
+> 现在在做 **v0.2.0「底子与读」**（Phase 1–4 完成）：包和 XML 的底子（读进来不改直接写回，每个部件逐字节一样）、`Document::open`（不是 docx、损坏、加了密码分开报）、`sniff`、按段落编号「读」（带格式标记；脚注、页眉页脚、批注分开列）、结构摘要和独立核对（从 Pith 搬，和它逐字段一样）、.doc / .rtf / .odt / Pages 只读文字（macOS）。find、工具包、命令行在 Phase 5；还没发版，App 不要引用。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`。
 
 ## 要做到的
 
@@ -37,7 +37,13 @@ engine-word = { git = "https://github.com/elenskye/engine-word", tag = "v0.2.0" 
 cargo run --example make_samples --features samples
 ```
 
-真实副本的批量核对（只在本机，副本和对照放 `local/`，不进 Git）：
+在终端里看「读」的结果（命令行在 Phase 5）：
+
+```bash
+cargo run --example read -- <文件.docx> [从第几段起] [最多几段]
+```
+
+真实副本的批量核对（只在本机，副本和对照放 `local/`，不进 Git；会开 Pages 导出 `local/pages/` 里的文稿）：
 
 ```bash
 ENGINE_WORD_REAL=local cargo test --release --test real -- --ignored --nocapture

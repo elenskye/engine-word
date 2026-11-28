@@ -34,6 +34,8 @@ pub enum Error {
     },
     /// 加了打开密码
     Locked,
+    /// 读不了 App 给的本机文件（不存在、没权限）；内容是系统的原话，只进日志
+    File(String),
     /// 文档缺少要用的部件（包内路径）
     Missing(String),
     /// 排版计划或规范不合格；内容是一句中文说明
@@ -57,6 +59,7 @@ impl Error {
             Error::NotDocx { .. } => "not_docx",
             Error::Damaged { .. } | Error::Missing(_) => "damaged",
             Error::Locked => "locked",
+            Error::File(_) => "file",
             Error::BadSpec(_) => "bad_spec",
             Error::Unsupported(_) => "unsupported",
             Error::AppMissing(_) => "app_missing",
@@ -66,10 +69,12 @@ impl Error {
         }
     }
 
-    /// 解析器的原话（只有 `Damaged`、`Internal` 有），写日志用，不给用户看
+    /// 解析器或系统的原话（`Damaged`、`File`、`Internal` 有），写日志用，不给用户看
     pub fn detail(&self) -> Option<&str> {
         match self {
-            Error::Damaged { detail, .. } | Error::Internal(detail) => Some(detail),
+            Error::Damaged { detail, .. } | Error::Internal(detail) | Error::File(detail) => {
+                Some(detail)
+            }
             _ => None,
         }
     }
@@ -107,6 +112,7 @@ impl fmt::Display for Error {
             Error::Damaged { part: Some(p), .. } => write!(f, "文件损坏：{p} 读不出来"),
             Error::Damaged { part: None, .. } => f.write_str("文件损坏：压缩包读不出来"),
             Error::Locked => f.write_str("这份 Word 文件加了打开密码，打不开"),
+            Error::File(_) => f.write_str("读不了这个文件：不存在，或者没有权限"),
             Error::Missing(p) => write!(f, "文档缺少部件：{p}"),
             Error::BadSpec(why) => write!(f, "排版计划有误：{why}"),
             Error::Unsupported(why) => f.write_str(why),

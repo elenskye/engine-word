@@ -54,24 +54,29 @@
 | `not_editable` | 这一段不能改（域、内容控件、文本框、段内的制表符或换行……，原因写清） | 换一段，或请用户在 Word 里改 |
 | `verify_failed` | 写出后独立核对不过 | 不交文件；报告里写哪里不对 |
 | `bad_spec` | 规范或计划不合格 | 照报错改规范 |
-| `office_missing` | 页图要 Word，但这台 Mac 没装 | 用退回的缩略图，或请用户装 Office |
-| `automation_denied` | 用户没给控制 Word 的权限 | 请用户在系统设置里允许 |
+| `app_missing` | 要借的 App 这台 Mac 没装（读 Pages 文稿要 Pages；页图要 Word） | 请用户在 Pages 里导出成 Word；页图用退回的缩略图，或请用户装 Office |
+| `automation_denied` | 用户没给控制 Pages、Word 的权限 | 请用户在「系统设置 → 隐私与安全性 → 自动化」里允许 |
+| `timeout` | 借系统或别的 App 做的事超时（textutil 60 秒、Pages 导出 120 秒） | 请用户看一眼那个 App 是不是弹了对话框（比如要密码），再试 |
+| `file` | 读不了 App 给的本机文件 | 换文件，或请用户给权限 |
 
 ## 2. Rust 接口草案
 
-全部同步，纯 Rust 部分可以跨线程。v0.2 Phase 2 已定的部分：
+全部同步，纯 Rust 部分可以跨线程。v0.2 Phase 2–4 已定的部分：
 
 - `Document::open(&bytes)`：.docx、.docm、.dotx、.dotm 都能开。正文部件按 `_rels/.rels` 的 officeDocument 关系找（没有这份关系时退回 `word/document.xml`），整份解析一遍，坏了当场报。`package()`、`into_package()`、`main_part()`。
 - `sniff(&bytes) -> Format`：只看文件头和部件名，App 拿它分流。`Format` = `Docx`、`Encrypted`、`Doc`、`Rtf`、`Odt`、`Pages`、`OtherZip`、`Unknown`。加密的 Word 是 OLE 复合文档、里面有 `EncryptedPackage`；.doc 有 `WordDocument`；只在字节里找这两个 UTF-16 的流名，不解析复合文档。
-- `Error`：`NotDocx { found: Format }`、`Damaged { part, detail }`、`Locked`、`Missing(部件)`、`Unsupported(说明)`、`Internal`，`kind()` 和下表的错误种类同名（`Missing` 也算 `damaged`）。`Display` 是一句中文，只带包里的部件名、不带文件路径；解析器的原话在 `detail()`，只进日志。Strict Open XML 报 `unsupported`，请用户另存为普通的 .docx。
+- `Error`：`NotDocx { found: Format }`、`Damaged { part, detail }`、`Locked`、`File`、`Missing(部件)`、`BadSpec`、`Unsupported(说明)`、`AppMissing`、`AutomationDenied`、`Timeout`、`Internal`，`kind()` 和 §1 的错误种类同名（`Missing` 也算 `damaged`）。`Display` 是一句中文，只带包里的部件名、不带文件路径；解析器的原话在 `detail()`，只进日志。Strict Open XML 报 `unsupported`，请用户另存为普通的 .docx。
 - `package::Package`、`xml::XmlDoc` 和 `package::{relationships, story_parts}` 照 Pith 原样公开，名字和字段不改，Pith 接入时直接换路径。
+- `outline`（`read`、`preview`、`doc_text`、`snippet` 和它们的类型）、`plan::Plan`、`verify`（`snapshot`、`story_of`、`compare`、`may_change`）照 Pith 原样搬（Phase 3），JSON 字段不改；`verify` 里核对规范是否生效的部分跟排版在 v0.4 搬。`Document` 上有 `outline()`、`text()`、`read()`、`snapshot()`。
+- `read::ReadOptions { from, limit, parts: Parts { body, notes, headers, comments }, view: View::{Marked, Plain} }` → `Reading { total, paras, next, tables, notes, headers, comments, counts }`，`Reading::to_text()` 是给模型的写法（§4）。
+- `legacy::{text, text_at, pages_to_docx, pages_to_docx_at}`（Phase 4，`decisions/0003`）。
 
 ```rust
-let doc = Document::open(&bytes)?;          // NotDocx / Damaged / Locked 分开报（v0.2 Phase 2，已做）
-doc.outline();                              // Outline：标题树、样式用量、分节、表格
-doc.read(&ReadOptions { from: 1, limit: 200, parts, view: View::Marked })?;   // Vec<Para>，§4 的编号
-doc.text();                                 // 纯文字（知识库、规范文件用）
-doc.find(&query, &FindScope { parts, paras })?;                             // Found<WordLoc>
+let doc = Document::open(&bytes)?;          // NotDocx / Damaged / Locked 分开报（已做）
+doc.outline()?;                             // Outline：段落、样式用量、分节、表格（已做）
+doc.read(&ReadOptions { from: 1, limit: 200, parts, view: View::Marked })?;   // Reading，§4 的编号（已做）
+doc.text()?;                                // 纯文字（知识库、规范文件用；已做）
+doc.find(&query, &FindScope { parts, paras })?;                             // Found<WordLoc>（Phase 5）
 
 create::docx(&neutral::Doc, &Look)?;        // Vec<u8>（v0.3）
 neutral::from_markdown(md, &sources);       // Markdown → 中性文档（v0.3）
@@ -79,7 +84,7 @@ edit::apply(&doc, &[Edit])?;                // (Vec<u8>, EditReport)，写出前
 format::apply(&doc, &Spec, &Plan)?;         // (Vec<u8>, Report)，写出前核对（v0.4）
 verify::compare(&before, &after, &Allowed)?;                                // Vec<Problem>
 
-legacy::text(path)?;                        // .doc 等旧格式（macOS）
+legacy::text(&bytes)?; legacy::text_at(path)?;   // .doc、.rtf、.odt、Pages 只读文字（macOS；已做）
 pages::render(path, &pages, max_side)?;     // 页图（macOS，v0.6）
 
 tools::Toolkit                              // 实现 engine_core::call::Toolkit
@@ -121,7 +126,14 @@ Look  = 自带的几种（素净；Pomelo 的「柚儿园」「印刷」由 App 
 ## 4. 读的编号和 find 的位置
 
 - **段落编号**：正文里每个 `w:p` 按文档顺序从 1 编号，表格里的也编，和 Pith `outline` 的 `index` 一致。Pith 排版计划里的锚点（段落编号 + 开头文字）不用改。
-- Pomelo 原来按「项」编号（一个表格算一项），接入时改成这套。读给模型时，表格整块列出，每格标「[编号]（第 r 行第 c 格）」，润色照样能改格子里的字。
+- Pomelo 原来按「项」编号（一个表格算一项），接入时改成这套。读给模型时，表格整块列出（前面一行「表格 2：3 行 4 列」，读到一半的表格读完再停），每格标「[编号]（表格 t 第 r 行第 c 格）」，润色照样能改格子里的字。
+- **「读」的写法**（v0.2 Phase 3 定，`src/read.rs`）：
+  - 每段一行「[编号] 文字」；有说明时写成「[编号]（说明；说明）文字」。说明依次是：在哪（表格格子、文本框里）、段里有的东西（图片、公式、文本框、「脚注 1」「批注 2」）、不能改的原因（「不能改：域（页码、目录这类）」；空段只写「空段」）。
+  - 格式标记照 Pomelo：`# ` 标题（样式名「heading N」，没有就看大纲级别；样式写了大纲级别 9 就是正文，不再继承它基于的标题样式）、`- ` / `1. ` 列表（直接设的编号，项目符号看第 0 级）、`**粗**`、`*斜*`、`<u>下划线</u>`（只看 run 上直接设的格式），字面的 `*` 写成 `\*`，像标记的开头前面加 `\`。不能改的段只给纯文字。
+  - 不能改的原因：域（页码、目录、Zotero 引文这类）、文本框、内容控件、公式、修订、和上面的格子合并了、表格里的表格、只有图片、空段。不能整段删的原因：分节符、图片、脚注、书签或批注。比 Pomelo 多了内容控件（段内的也算，Pith 的引文是内容控件）、公式、修订、嵌套表格。
+  - 段落的纯文字和 `outline` 一样（域代码、删除的文字、公式不算，插入的字算）；`mc:Fallback` 里的兼容副本编号照算、列的时候跳过。
+  - 脚注、尾注按正文里第一次引用的先后编「脚注 N」（和 Word 显示的一样），位置用 `w:id`；批注按引用先后编「批注 N」，写上谁批的、批在第几段哪几个字；页眉页脚一个部件列一次，写上用它的那几节（「第 1–2 节页眉」「第 3 节偶数页页脚」）。
+  - 最后一行说还有什么没列（脚注几条、页眉页脚几个、批注几条）、从第几段接着读。
 - 脚注、尾注、页眉页脚、批注各自编号，读的时候单独列，位置写成「脚注 3」「第 2 节页眉」「批注 5」。
 - `WordLoc { container, para, chars }`：
   - `container`：`Body`、`Table { table, row, col }`、`Footnote { id }`、`Endnote { id }`、`Header { section, kind }`、`Footer { section, kind }`、`Comment { id }`；
@@ -197,14 +209,14 @@ Look  = 自带的几种（素净；Pomelo 的「柚儿园」「印刷」由 App 
 
 | 什么 | 怎么做 | 没有时 |
 | --- | --- | --- |
-| .doc（以及 .rtf、.odt）的文字 | 系统 `/usr/bin/textutil -convert txt -stdout` | 非 Mac 交 `Unsupported` |
-| Pages 的文字 | v0.2 Phase 4 定：借装着的 Pages 导出 .docx 再读，或说明读不了 | 说明读不了 |
+| .doc（以及 .rtf、.odt）的文字 | 系统 `/usr/bin/textutil -convert txt -encoding UTF-8 -output <临时文件>`，60 秒时限 | 非 Mac 交 `Unsupported` |
+| Pages 的文字 | 借装着的 Pages 导出 .docx 再读（`decisions/0003`），120 秒时限 | 没装：`app_missing`；没给权限：`automation_denied`；非 Mac：`Unsupported` |
 | 页图 | 借装着的 Word（AppleScript，不开窗口）导出 PDF，再交 engine-pdf 画；Word 的沙盒对文件位置有限制，导出走临时目录 | 没装 Office：系统快速查看的第一页缩略图；没给控制 Word 的权限：`automation_denied` |
 
 ## 10. 还没定的
 
 - §4 的编号用 Pith 的段落编号（表格里的也编），Pomelo 接入时跟着改。这是 Claude 定的，审稿时再看一眼。
-- Pages 怎么读（v0.2 Phase 4）。
+- 段里有域的段落（真实论文里 Zotero 引文是域，655 段里有 58 段）这一版标「不能改」，照 Pomelo；v0.3 做润色时看要不要改成域外的字能改（`decisions/0001` 的润色范围）。
 - 页图要不要直接依赖 engine-pdf（feature `pages`），还是只交回 PDF 字节、由 App 交给 engine-pdf（v0.6 定；倾向前者，App 少接一次线）。
 - 中性文档的 `Look` 自带几种、字体怎么挑（v0.3）。
 - Seeker 的简历模板填空归谁（v0.7）。
