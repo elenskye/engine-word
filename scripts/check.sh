@@ -3,6 +3,10 @@
 set -eu
 
 cd "$(dirname "$0")/.."
+# 测试不碰共用的花钱账本（GUIDE「五」；本引擎没有花钱的工具，照规矩设上）
+ENGINE_LEDGER_DIR="$(mktemp -d "${TMPDIR:-/tmp}/engine-word-ledger-XXXXXX")"
+export ENGINE_LEDGER_DIR
+trap 'rm -rf "$ENGINE_LEDGER_DIR"' EXIT
 cargo fmt --check
 cargo test
 cargo test --features samples

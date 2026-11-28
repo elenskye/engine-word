@@ -2,8 +2,11 @@
 
 use std::fmt;
 
-/// 认出来的文件格式（`sniff`）。只看文件头和压缩包里的部件名，不保证文件完好。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use serde::Serialize;
+
+/// 认出来的文件格式（`sniff`）。只看文件头和压缩包里的部件名，不保证文件完好。JSON 里是 `docx`、`pages`……
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Format {
     /// Word 2007 起的格式：.docx，也包括 .docm、.dotx、.dotm
     Docx,
@@ -20,6 +23,22 @@ pub enum Format {
     OtherZip,
     /// 认不出，包括坏得认不出的压缩包
     Unknown,
+}
+
+impl Format {
+    /// 给人看的名字
+    pub fn label(self) -> &'static str {
+        match self {
+            Format::Docx => "Word 文档",
+            Format::Encrypted => "加了密码的 Word 文件",
+            Format::Doc => ".doc（Word 97–2003）",
+            Format::Rtf => "RTF",
+            Format::Odt => ".odt（OpenDocument 文字）",
+            Format::Pages => "Pages 文稿",
+            Format::OtherZip => "别的压缩包",
+            Format::Unknown => "认不出的文件",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +67,10 @@ pub enum Error {
     AutomationDenied(&'static str),
     /// 借系统或别的 App 做的事没在时限内做完；内容是做的什么
     Timeout(&'static str),
+    /// 段落编号超出、范围写法不对；内容是一句中文说明（「没有第 900 段：正文一共 655 段」）
+    BadRange(String),
+    /// App 取消了
+    Cancelled,
     /// 引擎自己的错（写内存里的压缩包失败之类），不该出现
     Internal(String),
 }
@@ -65,8 +88,47 @@ impl Error {
             Error::AppMissing(_) => "app_missing",
             Error::AutomationDenied(_) => "automation_denied",
             Error::Timeout(_) => "timeout",
+            Error::BadRange(_) => "bad_range",
+            Error::Cancelled => "cancelled",
             Error::Internal(_) => "internal",
         }
+    }
+
+    /// 给模型的下一步（工具包交出错误时用；工具清单里的 `errors[].hint` 是同一件事的通用说法）
+    pub fn hint(&self) -> &'static str {
+        match self {
+            Error::NotDocx { .. } => {
+                "这不是 Word 文件：PDF 用 pdf_read，表格用 excel_read，幻灯片用 ppt_read，网页用 web_extract，别的文字文件用 txt_read。"
+            }
+            Error::Damaged { .. } | Error::Missing(_) => {
+                "告诉用户文件坏了，请在 Word 里打开、另存一份再给你。"
+            }
+            Error::Locked => "请用户在 Word 里去掉打开密码、另存一份再给你。",
+            Error::File(_) => "确认路径对、文件还在、App 允许读它。",
+            Error::BadSpec(_) => "照说明改排版计划或规范。",
+            Error::Unsupported(_) => "请用户在 Word 里另存为普通的 .docx 再给你。",
+            Error::AppMissing(_) => "请用户在 Pages 里把文稿导出成 Word（.docx）再给你。",
+            Error::AutomationDenied(_) => {
+                "请用户在「系统设置 → 隐私与安全性 → 自动化」里允许，再试一次。"
+            }
+            Error::Timeout(_) => {
+                "请用户看一眼那个 App 是不是弹了对话框（比如要密码），关掉后再试。"
+            }
+            Error::BadRange(_) => "先用 word_outline 看一共几段，再改 from 或 paras。",
+            Error::Cancelled => "用户取消了，不用重试。",
+            Error::Internal(_) => "告诉用户引擎出了错，可以再试一次。",
+        }
+    }
+
+    /// 换个参数、稍后再试有没有用
+    pub fn retry(&self) -> bool {
+        matches!(
+            self,
+            Error::BadRange(_)
+                | Error::AutomationDenied(_)
+                | Error::Timeout(_)
+                | Error::Internal(_)
+        )
     }
 
     /// 解析器或系统的原话（`Damaged`、`File`、`Internal` 有），写日志用，不给用户看
@@ -122,11 +184,19 @@ impl fmt::Display for Error {
                 "没有控制 {app} 的权限：请在「系统设置 → 隐私与安全性 → 自动化」里允许"
             ),
             Error::Timeout(what) => write!(f, "{what}没在时限内做完"),
+            Error::BadRange(what) => f.write_str(what),
+            Error::Cancelled => f.write_str("取消了"),
             Error::Internal(_) => f.write_str("引擎内部出错"),
         }
     }
 }
 
 impl std::error::Error for Error {}
+
+impl From<engine_core::Cancelled> for Error {
+    fn from(_: engine_core::Cancelled) -> Error {
+        Error::Cancelled
+    }
+}
 
 pub type Result<T> = std::result::Result<T, Error>;

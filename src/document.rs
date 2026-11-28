@@ -3,11 +3,15 @@
 //! 认格式只看文件头和压缩包里的部件名（`sniff`）；`Document::open` 再把正文部件整份解析一遍，坏了当场报。
 //! 打开以后的读、结构摘要、纯文字、快照都在 `Document` 上。
 
+use std::borrow::Cow;
 use std::io::{Cursor, Read};
 
+use engine_core::Cancel;
+use engine_core::find::{Found, Query};
 use zip::ZipArchive;
 
 use crate::error::{Error, Format, Result};
+use crate::find::{self, Scope, WordLoc};
 use crate::outline::{self, Outline};
 use crate::package::{Package, relationships};
 use crate::read::{self, ReadOptions, Reading};
@@ -87,23 +91,119 @@ impl Document {
 
     /// 结构摘要：段落、样式用量、分节、表格（`outline::read`）
     pub fn outline(&self) -> Result<Outline> {
-        outline::read(&self.pkg)
+        outline::read(&self.view())
     }
 
     /// 读成纯文字：一段一行，表格一行一行、单元格用「 | 」隔开（`outline::doc_text`；知识库、规范文件用）
     pub fn text(&self) -> Result<String> {
-        outline::doc_text(&self.pkg)
+        outline::doc_text(&self.view())
     }
 
     /// 按段落编号读给模型（设计稿 §4）
     pub fn read(&self, opts: &ReadOptions) -> Result<Reading> {
-        read::read(&self.pkg, opts)
+        read::read(&self.view(), opts)
+    }
+
+    /// 找一个词或一句话（设计稿 §4，engine-core 的 `Finder`）
+    pub fn find(&self, query: &Query, scope: &Scope, cancel: &Cancel) -> Result<Found<WordLoc>> {
+        let all = self.read(&ReadOptions {
+            parts: scope.parts,
+            ..ReadOptions::ALL
+        })?;
+        cancel.check()?;
+        find::find(&all, query, scope, cancel)
     }
 
     /// 各故事部件的文字和结构、各部件的摘要（`verify::snapshot`），改文件前后比对用
     pub fn snapshot(&self) -> Result<Snapshot> {
-        verify::snapshot(&self.pkg)
+        verify::snapshot(&self.view())
     }
+
+    /// 读用的包。正文部件不叫 `word/document.xml`（极少见）时另拼一份：正文、它的关系，和关系指的样式、编号、
+    /// 脚注、尾注、批注放到惯常的名字下（关系的目标改成包内的绝对路径），读、结构摘要、找、快照都照惯常的名字取。
+    /// 只给读用，改文件不经过它。
+    fn view(&self) -> Cow<'_, Package> {
+        if self.main == "word/document.xml" {
+            return Cow::Borrowed(&self.pkg);
+        }
+        let (dir, name) = match self.main.rsplit_once('/') {
+            Some((d, n)) => (d, n),
+            None => ("", self.main.as_str()),
+        };
+        let rels_path = if dir.is_empty() {
+            format!("_rels/{name}.rels")
+        } else {
+            format!("{dir}/_rels/{name}.rels")
+        };
+        let mut pkg = self.pkg.clone();
+        let mut xml = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        );
+        for (id, ty, target, mode) in relationships(&self.pkg, &rels_path) {
+            let external = mode == "External";
+            let path = resolve(dir, &target);
+            let shown = if external {
+                target.clone()
+            } else {
+                format!("/{path}")
+            };
+            xml.push_str(&format!(
+                r#"<Relationship Id="{}" Type="{}" Target="{}"{}/>"#,
+                esc(&id),
+                esc(&ty),
+                esc(&shown),
+                if mode.is_empty() {
+                    String::new()
+                } else {
+                    format!(r#" TargetMode="{}""#, esc(&mode))
+                }
+            ));
+            let canonical = match ty.rsplit('/').next() {
+                Some("styles") => Some("word/styles.xml"),
+                Some("numbering") => Some("word/numbering.xml"),
+                Some("footnotes") => Some("word/footnotes.xml"),
+                Some("endnotes") => Some("word/endnotes.xml"),
+                Some("comments") => Some("word/comments.xml"),
+                _ => None,
+            };
+            if let (false, Some(c), Some(bytes)) = (external, canonical, self.pkg.get(&path)) {
+                pkg.set(c, bytes.to_vec());
+            }
+        }
+        xml.push_str("</Relationships>");
+        pkg.set("word/_rels/document.xml.rels", xml.into_bytes());
+        if let Some(main) = self.pkg.get(&self.main) {
+            pkg.set("word/document.xml", main.to_vec());
+        }
+        Cow::Owned(pkg)
+    }
+}
+
+/// 关系的目标 → 包内路径（不带开头的 `/`）：相对的按 `dir` 拼，`..`、`.` 收掉
+fn resolve(dir: &str, target: &str) -> String {
+    let joined = match target.strip_prefix('/') {
+        Some(abs) => abs.to_string(),
+        None if dir.is_empty() => target.to_string(),
+        None => format!("{dir}/{target}"),
+    };
+    let mut out: Vec<&str> = Vec::new();
+    for seg in joined.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                out.pop();
+            }
+            s => out.push(s),
+        }
+    }
+    out.join("/")
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// 认格式：只看文件头和压缩包里的部件名，不解析 XML，不保证文件完好。App 拿它决定交给谁读

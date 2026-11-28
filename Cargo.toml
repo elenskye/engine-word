@@ -6,7 +6,7 @@ rust-version = "1.88"
 description = "Peck、Pith、Pomelo 共用的 Word 引擎：读、生成、润色写回、排版、独立核对"
 license = "UNLICENSED"
 publish = false
-exclude = ["local/", "tools/", "samples/out/"]
+exclude = ["local/", "tools/pith-baseline/", "samples/out/"]
 
 [features]
 default = []
@@ -14,6 +14,7 @@ default = []
 samples = []
 
 [dependencies]
+engine-core = { git = "https://github.com/elenskye/engine-core", tag = "v0.4.1" }
 quick-xml = "^0.42.0"
 regex = "^1.13.1"
 roxmltree = "^0.21.2"
@@ -24,4 +25,8 @@ zip = { version = "^9.4.1", default-features = false, features = ["deflate"] }
 
 [[example]]
 name = "make_samples"
+required-features = ["samples"]
+
+[[test]]
+name = "tools"
 required-features = ["samples"]

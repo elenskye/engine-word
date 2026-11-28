@@ -151,7 +151,8 @@ fn pomelo_sample_reads_the_same() {
         ("我对贵公司的 **产品经理** 岗位很感兴趣。", None),
         ("| 技能 | Rust & SQL |", None),
         ("电话\t123", None),
-        ("1", Some("域（页码、目录这类）")),
+        // 不能改的原因比 Pomelo 细：写出是哪种域（Pomelo 一律写「域（页码、目录这类）」）
+        ("1", Some("域（页码）")),
         ("", Some("空段")),
     ];
     let got = items(&pomelo_sample());
@@ -291,6 +292,115 @@ fn literal_marks_are_escaped() {
 
 // ---------- 引擎自己的样本 ----------
 
+/// 域：说清是哪种；参考文献表这种结果跨好几段的，中间的段也不能改；坏了的域（没有结果、没有结尾）不往下带
+#[test]
+fn fields_are_named_and_followed_across_paragraphs() {
+    let run = |t: &str| format!("<w:r><w:t xml:space=\"preserve\">{t}</w:t></w:r>");
+    let fld = |ty: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{ty}"/></w:r>"#);
+    let instr =
+        |t: &str| format!(r#"<w:r><w:instrText xml:space="preserve">{t}</w:instrText></w:r>"#);
+    let p = |inner: String| format!("<w:p>{inner}</w:p>");
+    let body = [
+        p(format!(
+            "{}{}{}{}{}{}",
+            run("如前人所说"),
+            fld("begin"),
+            instr(r#" ADDIN ZOTERO_ITEM CSL_CITATION {"citationID":"x"} "#),
+            fld("separate"),
+            run("（张三，2020）"),
+            fld("end")
+        )),
+        p(format!(
+            "{}{}{}{}",
+            fld("begin"),
+            instr(" ADDIN ZOTERO_BIBL {} CSL_BIBLIOGRAPHY "),
+            fld("separate"),
+            run("张三. 2020. 书名.")
+        )),
+        p(run("李四. 2021. 另一本书.")),
+        p(format!("{}{}", run("王五. 2022. 第三本."), fld("end"))),
+        p(run("正文接着写。")),
+        p(format!(
+            "{}{}{}",
+            fld("begin"),
+            instr(" HYPERLINK \"https://example.org\" "),
+            run("坏了的域")
+        )),
+        p(run("下一段照常能改。")),
+    ]
+    .concat();
+    let document = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W}><w:body>{body}<w:sectPr/></w:body></w:document>"#
+    );
+    let r = read(
+        &docx(&[("word/document.xml", &document)]),
+        ReadOptions::default(),
+    );
+    let fixed: Vec<Option<&str>> = r.paras.iter().map(|p| p.fixed).collect();
+    assert_eq!(
+        fixed,
+        vec![
+            Some("域（引文）"),
+            Some("域（参考文献表）"),
+            Some("域（参考文献表）"),
+            Some("域（参考文献表）"),
+            None,
+            Some("域（超链接）"),
+            None,
+        ]
+    );
+    // 域代码不算字，结果算
+    assert_eq!(r.paras[0].plain, "如前人所说（张三，2020）");
+}
+
+/// 正文部件不叫 word/document.xml 时，读、结构摘要、找、快照照样能用
+#[cfg(feature = "samples")]
+#[test]
+fn main_part_with_another_name_reads_the_same() {
+    use engine_core::find::Query;
+    use engine_word::{Cancel, Scope};
+    let pkg = engine_word::samples::build();
+    let mut moved = Package::new();
+    for e in &pkg.entries {
+        let name = match e.name.as_str() {
+            "word/document.xml" => "word/main.xml",
+            "word/_rels/document.xml.rels" => "word/_rels/main.xml.rels",
+            n => n,
+        };
+        let data = match name {
+            "_rels/.rels" | "[Content_Types].xml" => String::from_utf8(e.data.clone())
+                .unwrap()
+                .replace("word/document.xml", "word/main.xml")
+                .into_bytes(),
+            _ => e.data.clone(),
+        };
+        moved.set(name, data);
+    }
+    let a = Document::open(&pkg.write().unwrap()).unwrap();
+    let b = Document::open(&moved.write().unwrap()).unwrap();
+    assert_eq!(b.main_part(), "word/main.xml");
+    let all = ReadOptions {
+        parts: engine_word::read::Parts::ALL,
+        ..ReadOptions::ALL
+    };
+    assert_eq!(
+        serde_json::to_value(b.read(&all).unwrap()).unwrap(),
+        serde_json::to_value(a.read(&all).unwrap()).unwrap()
+    );
+    assert_eq!(b.text().unwrap(), a.text().unwrap());
+    assert_eq!(
+        serde_json::to_value(b.outline().unwrap()).unwrap(),
+        serde_json::to_value(a.outline().unwrap()).unwrap()
+    );
+    let q = Query::new("合成学位论文");
+    let found = b.find(&q, &Scope::default(), &Cancel::new()).unwrap();
+    assert_eq!(found.total, 1);
+    assert_eq!(
+        b.snapshot().unwrap().stories.len(),
+        a.snapshot().unwrap().stories.len()
+    );
+}
+
 #[cfg(feature = "samples")]
 mod on_samples {
     use super::*;
@@ -387,11 +497,8 @@ mod on_samples {
             )
         );
         assert_eq!(find(&r, "已有综述").fixed, Some("内容控件"));
-        assert_eq!(find(&r, "表 1").fixed, Some("域（页码、目录这类）"));
-        assert_eq!(
-            find(&r, "第一章 绪论\t").fixed,
-            Some("域（页码、目录这类）")
-        );
+        assert_eq!(find(&r, "表 1").fixed, Some("域（题注编号）"));
+        assert_eq!(find(&r, "第一章 绪论\t").fixed, Some("域（目录）"));
         let math = r
             .paras
             .iter()
@@ -508,7 +615,7 @@ mod on_samples {
             h,
             [
                 ("第 1–2 节页眉", "合成学位论文（排版测试）", None),
-                ("第 1–2 节页脚", "第 1 页", Some("域（页码、目录这类）"))
+                ("第 1–2 节页脚", "第 1 页", Some("域（页码）"))
             ]
         );
         assert!(matches!(
@@ -544,7 +651,7 @@ mod on_samples {
             &bytes,
             ReadOptions {
                 from: 18,
-                limit: 3,
+                limit: 6,
                 ..Default::default()
             },
         );
@@ -558,18 +665,44 @@ mod on_samples {
             }
         );
         assert_eq!(t.next, Some(28));
-        // 读过头
-        let past = read(
+        // 剩下的表格比又一份 limit 还长：停在一行的末尾
+        let t = read(
             &bytes,
             ReadOptions {
-                from: 99,
+                from: 18,
+                limit: 3,
                 ..Default::default()
             },
         );
-        assert!(past.paras.is_empty() && past.next.is_none());
-        assert!(
-            past.to_text()
-                .starts_with("这一段范围里没有正文（正文共 35 段）。")
+        assert_eq!(
+            t.paras.last().unwrap().container,
+            Container::Table {
+                table: 1,
+                row: 2,
+                col: 3
+            }
+        );
+        assert_eq!(t.next, Some(26));
+        // 字数到了也停
+        let t = read(
+            &bytes,
+            ReadOptions {
+                max_chars: 20,
+                ..Default::default()
+            },
+        );
+        assert_eq!((t.paras.len(), t.next), (1, Some(2)));
+        // 读过头：报 bad_range，说清一共几段
+        let e = engine_word::Document::open(&bytes)
+            .unwrap()
+            .read(&ReadOptions {
+                from: 99,
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert_eq!(
+            (e.kind(), e.to_string().as_str()),
+            ("bad_range", "没有第 99 段：正文一共 35 段")
         );
         // 只读批注
         let only = read(

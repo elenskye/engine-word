@@ -21,3 +21,6 @@
 - 别存着 Pages 的文稿引用跨过「存储」：存成新名字以后旧引用会卡住（和 Excel 一样）。导出不改名，没这个问题。
 - textutil 读坏了的 .doc 不报错，交回乱字，认不出来。RTF 坏了不写输出、只在 stderr 说格式不对，这种报 `damaged`。
 - Pith `local/real-thesis/req/*.txt` 是以前用 textutil 从 `src/*.doc` 转的；引擎读这 3 份 .doc，结果和它们逐字一样。
+- 文件引用要在 `tell application "Pages"` 外面建（`set src to POSIX file …`），系统才把这份文件的访问权交给沙盒里的 Pages；在 `tell` 里面建，Pages 弹「can't be opened right now. Operation not permitted」（2026-11-28 试过，引擎一直是在外面建的）。
+- Pages 弹出的对话框没人关时，之后每次导出都卡到时限、报 `timeout`；关掉以后照常。
+- `cancel` 了就杀掉 `osascript`；Pages 那时可能还开着那份临时副本（Phase 5 加的）。

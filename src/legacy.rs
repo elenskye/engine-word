@@ -4,14 +4,21 @@
 //! - Pages：借装着的 Pages 导出成 .docx（AppleScript，导完关掉文稿；Pages 原来没开就退出），再用本引擎读。
 //!   第一次用时系统会问要不要允许控制 Pages，由用户点；没装 Pages 报 `AppMissing`，没给权限报 `AutomationDenied`。
 //! - .docx 不借系统，直接用 `Document::text`。
+//! - [`open`]：认格式后打开，工具包的 `word_read`、`word_outline`、`word_find` 都从这里进（`decisions/0004`）。
 //!
 //! 字节接口先把文件写进临时目录（用完删掉）；`*_at` 接口直接用 App 给的本机路径（Pages 仍先复制一份，
-//! 不让 Pages 碰原文件）。借系统的事都有时限，超时报 `Timeout`。非 macOS 上除 .docx 以外都报 `Unsupported`。
+//! 不让 Pages 碰原文件）。借系统的事都有时限，超时报 `Timeout`；`cancel` 了就杀掉进程、报 `Cancelled`
+//! （Pages 那时可能还开着那份临时副本）。非 macOS 上除 .docx 以外都报 `Unsupported`。
 
 use std::path::Path;
 
+use engine_core::Cancel;
+use engine_core::find::{Found, Query};
+
 use crate::document::{Document, sniff};
 use crate::error::{Error, Format, Result};
+use crate::find::{Scope, WordLoc};
+use crate::read::{self, ReadOptions, Reading};
 
 /// 读出来的文字
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,7 +29,7 @@ pub struct Text {
 }
 
 /// 读出文字：.docx、.doc、.rtf、.odt、Pages 都行。
-pub fn text(bytes: &[u8]) -> Result<Text> {
+pub fn text(bytes: &[u8], cancel: &Cancel) -> Result<Text> {
     match sniff(bytes) {
         Format::Docx => Ok(Text {
             format: Format::Docx,
@@ -30,38 +37,38 @@ pub fn text(bytes: &[u8]) -> Result<Text> {
         }),
         Format::Encrypted => Err(Error::Locked),
         f @ (Format::Doc | Format::Rtf | Format::Odt) => {
-            imp::textutil_bytes(bytes, f).map(|text| Text { format: f, text })
+            imp::textutil_bytes(bytes, f, cancel).map(|text| Text { format: f, text })
         }
-        Format::Pages => docx_text(&pages_to_docx(bytes)?, Format::Pages),
+        Format::Pages => docx_text(&pages_to_docx(bytes, cancel)?, Format::Pages),
         found => Err(Error::NotDocx { found }),
     }
 }
 
 /// 同 `text`，但直接用本机路径（textutil 读原文件，不复制）。文件夹式的 Pages 包也行。
-pub fn text_at(path: &Path) -> Result<Text> {
+pub fn text_at(path: &Path, cancel: &Cancel) -> Result<Text> {
     if path.is_dir() {
-        return docx_text(&pages_to_docx_at(path)?, Format::Pages);
+        return docx_text(&pages_to_docx_at(path, cancel)?, Format::Pages);
     }
     let bytes = std::fs::read(path).map_err(|e| Error::File(e.kind().to_string()))?;
     match sniff(&bytes) {
         f @ (Format::Doc | Format::Rtf | Format::Odt) => {
-            imp::textutil_path(path).map(|text| Text { format: f, text })
+            imp::textutil_path(path, cancel).map(|text| Text { format: f, text })
         }
-        _ => text(&bytes),
+        _ => text(&bytes, cancel),
     }
 }
 
 /// Pages 文稿 → .docx 的字节（借装着的 Pages 导出）。
-pub fn pages_to_docx(bytes: &[u8]) -> Result<Vec<u8>> {
+pub fn pages_to_docx(bytes: &[u8], cancel: &Cancel) -> Result<Vec<u8>> {
     match sniff(bytes) {
-        Format::Pages => imp::pages_bytes(bytes),
+        Format::Pages => imp::pages_bytes(bytes, cancel),
         found => Err(Error::NotDocx { found }),
     }
 }
 
 /// 同 `pages_to_docx`，用本机路径（单个文件或文件夹式的包）。
-pub fn pages_to_docx_at(path: &Path) -> Result<Vec<u8>> {
-    imp::pages_path(path)
+pub fn pages_to_docx_at(path: &Path, cancel: &Cancel) -> Result<Vec<u8>> {
+    imp::pages_path(path, cancel)
 }
 
 fn docx_text(docx: &[u8], format: Format) -> Result<Text> {
@@ -69,6 +76,88 @@ fn docx_text(docx: &[u8], format: Format) -> Result<Text> {
         format,
         text: Document::open(docx)?.text()?,
     })
+}
+
+/// 认格式后打开的文件
+#[derive(Clone)]
+pub enum Opened {
+    /// .docx（`format` 是 `Docx`），或 Pages 导出的 .docx（`format` 是 `Pages`，只能读，改了也回不到 Pages）
+    Word { format: Format, doc: Document },
+    /// .doc、.rtf、.odt：只有文字，一行一段
+    Text(Text),
+}
+
+/// 认格式后打开：.docx 直接开，Pages 借 Pages 导出后开，.doc、.rtf、.odt 读成文字。别的报 `NotDocx`、`Locked`……
+pub fn open(bytes: &[u8], cancel: &Cancel) -> Result<Opened> {
+    match sniff(bytes) {
+        Format::Pages => Ok(Opened::Word {
+            format: Format::Pages,
+            doc: Document::open(&pages_to_docx(bytes, cancel)?)?,
+        }),
+        f @ (Format::Doc | Format::Rtf | Format::Odt) => Ok(Opened::Text(Text {
+            format: f,
+            text: imp::textutil_bytes(bytes, f, cancel)?,
+        })),
+        Format::Encrypted => Err(Error::Locked),
+        _ => Ok(Opened::Word {
+            format: Format::Docx,
+            doc: Document::open(bytes)?,
+        }),
+    }
+}
+
+/// 同 `open`，用本机路径（文件夹式的 Pages 包只能走这里）。
+pub fn open_at(path: &Path, cancel: &Cancel) -> Result<Opened> {
+    if path.is_dir() {
+        return Ok(Opened::Word {
+            format: Format::Pages,
+            doc: Document::open(&pages_to_docx_at(path, cancel)?)?,
+        });
+    }
+    let bytes = std::fs::read(path).map_err(|e| Error::File(e.kind().to_string()))?;
+    match sniff(&bytes) {
+        f @ (Format::Doc | Format::Rtf | Format::Odt) => Ok(Opened::Text(Text {
+            format: f,
+            text: imp::textutil_path(path, cancel)?,
+        })),
+        _ => open(&bytes, cancel),
+    }
+}
+
+impl Opened {
+    pub fn format(&self) -> Format {
+        match self {
+            Opened::Word { format, .. } => *format,
+            Opened::Text(t) => t.format,
+        }
+    }
+
+    /// .docx、Pages 导出的才有
+    pub fn document(&self) -> Option<&Document> {
+        match self {
+            Opened::Word { doc, .. } => Some(doc),
+            Opened::Text(_) => None,
+        }
+    }
+
+    /// 按段落编号读（`Document::read`；只有文字的照 `read::from_text`）
+    pub fn read(&self, opts: &ReadOptions) -> Result<Reading> {
+        match self {
+            Opened::Word { doc, .. } => doc.read(opts),
+            Opened::Text(t) => read::from_text(&t.text, opts),
+        }
+    }
+
+    /// 找（`Document::find`；只有文字的一行一段地找）
+    pub fn find(&self, query: &Query, scope: &Scope, cancel: &Cancel) -> Result<Found<WordLoc>> {
+        match self {
+            Opened::Word { doc, .. } => doc.find(query, scope, cancel),
+            Opened::Text(t) => {
+                let all = read::from_text(&t.text, &ReadOptions::ALL)?;
+                crate::find::find(&all, query, scope, cancel)
+            }
+        }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -79,19 +168,19 @@ mod imp {
         Error::Unsupported("只有 macOS 能读 .doc、.rtf、.odt 和 Pages 文稿的文字".into())
     }
 
-    pub fn textutil_bytes(_: &[u8], _: Format) -> Result<String> {
+    pub fn textutil_bytes(_: &[u8], _: Format, _: &Cancel) -> Result<String> {
         Err(unsupported())
     }
 
-    pub fn textutil_path(_: &Path) -> Result<String> {
+    pub fn textutil_path(_: &Path, _: &Cancel) -> Result<String> {
         Err(unsupported())
     }
 
-    pub fn pages_bytes(_: &[u8]) -> Result<Vec<u8>> {
+    pub fn pages_bytes(_: &[u8], _: &Cancel) -> Result<Vec<u8>> {
         Err(unsupported())
     }
 
-    pub fn pages_path(_: &Path) -> Result<Vec<u8>> {
+    pub fn pages_path(_: &Path, _: &Cancel) -> Result<Vec<u8>> {
         Err(unsupported())
     }
 }
@@ -170,12 +259,14 @@ end run"#;
         pub stderr: String,
     }
 
-    /// 跑一个系统程序：输出写进临时文件（不会因为管道满了卡住），超过时限就杀掉，报 `Timeout(what)`
+    /// 跑一个系统程序：输出写进临时文件（不会因为管道满了卡住），超过时限就杀掉，报 `Timeout(what)`；
+    /// 取消了也杀掉，报 `Cancelled`
     pub(super) fn run(
         cmd: &mut Command,
         scratch: &Scratch,
         limit: Duration,
         what: &'static str,
+        cancel: &Cancel,
     ) -> Result<Ran> {
         let (out, err) = (scratch.path("stdout"), scratch.path("stderr"));
         let file =
@@ -193,6 +284,11 @@ end run"#;
                 .map_err(|e| Error::Internal(e.to_string()))?
             {
                 break s;
+            }
+            if cancel.is_cancelled() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Error::Cancelled);
             }
             if start.elapsed() > limit {
                 let _ = child.kill();
@@ -222,14 +318,14 @@ end run"#;
         }
     }
 
-    pub fn textutil_bytes(bytes: &[u8], f: Format) -> Result<String> {
+    pub fn textutil_bytes(bytes: &[u8], f: Format, cancel: &Cancel) -> Result<String> {
         let s = Scratch::new()?;
         let input = s.path(&format!("in.{}", ext(f)));
         std::fs::write(&input, bytes).map_err(|e| Error::Internal(format!("临时文件：{e}")))?;
-        textutil(&input, &s, ext(f))
+        textutil(&input, &s, ext(f), cancel)
     }
 
-    pub fn textutil_path(path: &Path) -> Result<String> {
+    pub fn textutil_path(path: &Path, cancel: &Cancel) -> Result<String> {
         let s = Scratch::new()?;
         let path = path
             .canonicalize()
@@ -238,10 +334,15 @@ end run"#;
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        textutil(&path, &s, if what.is_empty() { "文件" } else { &what })
+        textutil(
+            &path,
+            &s,
+            if what.is_empty() { "文件" } else { &what },
+            cancel,
+        )
     }
 
-    fn textutil(input: &Path, s: &Scratch, what: &str) -> Result<String> {
+    fn textutil(input: &Path, s: &Scratch, what: &str, cancel: &Cancel) -> Result<String> {
         let out = s.path("out.txt");
         let ran = run(
             Command::new(TEXTUTIL)
@@ -251,23 +352,29 @@ end run"#;
             s,
             TEXTUTIL_LIMIT,
             "系统的 textutil 读文字",
+            cancel,
         )?;
         let text = std::fs::read(&out).ok().filter(|_| ran.ok);
+        let damaged = |detail: String| Error::Damaged {
+            part: Some(format!(".{what}")),
+            detail,
+        };
         match text {
+            // 读不懂的 .doc、.odt，textutil 不报错，把整个文件当纯文字交回（开头是文件头，满是 NUL）；
+            // 真正的文字里不会有 NUL
+            Some(b) if b.contains(&0) => Err(damaged("textutil 把文件当纯文字读了".into())),
             Some(b) => Ok(String::from_utf8_lossy(&b).replace("\r\n", "\n")),
-            None => Err(Error::Damaged {
-                part: Some(format!(".{what}")),
-                detail: ran.stderr.trim().to_string(),
-            }),
+            None => Err(damaged(ran.stderr.trim().to_string())),
         }
     }
 
-    fn pages_installed(s: &Scratch) -> Result<bool> {
+    fn pages_installed(s: &Scratch, cancel: &Cancel) -> Result<bool> {
         let ran = run(
             Command::new(OSASCRIPT).args(["-l", "JavaScript", "-e", FIND_PAGES]),
             s,
             Duration::from_secs(20),
             "找 Pages",
+            cancel,
         )?;
         Ok(ran.ok && !ran.stdout.trim().is_empty())
     }
@@ -289,8 +396,8 @@ end run"#;
         }
     }
 
-    fn export(input: &Path, s: &Scratch) -> Result<Vec<u8>> {
-        if !pages_installed(s)? {
+    fn export(input: &Path, s: &Scratch, cancel: &Cancel) -> Result<Vec<u8>> {
+        if !pages_installed(s, cancel)? {
             return Err(Error::AppMissing("Pages"));
         }
         let out = s.path("out.docx");
@@ -303,6 +410,7 @@ end run"#;
             s,
             PAGES_LIMIT,
             "Pages 导出成 Word",
+            cancel,
         )?;
         if !ran.ok {
             return Err(pages_error(&ran.stderr));
@@ -311,14 +419,14 @@ end run"#;
             .map_err(|_| Error::Internal("Pages 说导出了，但没找到导出的文件".into()))
     }
 
-    pub fn pages_bytes(bytes: &[u8]) -> Result<Vec<u8>> {
+    pub fn pages_bytes(bytes: &[u8], cancel: &Cancel) -> Result<Vec<u8>> {
         let s = Scratch::new()?;
         let input = s.path("in.pages");
         std::fs::write(&input, bytes).map_err(|e| Error::Internal(format!("临时文件：{e}")))?;
-        export(&input, &s)
+        export(&input, &s, cancel)
     }
 
-    pub fn pages_path(path: &Path) -> Result<Vec<u8>> {
+    pub fn pages_path(path: &Path, cancel: &Cancel) -> Result<Vec<u8>> {
         let s = Scratch::new()?;
         let input = s.path("in.pages");
         if path.is_dir() {
@@ -331,7 +439,7 @@ end run"#;
                 found => return Err(Error::NotDocx { found }),
             }
         }
-        export(&input, &s)
+        export(&input, &s, cancel)
     }
 
     fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -363,12 +471,36 @@ mod tests {
             &s,
             std::time::Duration::from_millis(200),
             "测试",
+            &Cancel::new(),
         ) {
             Err(e) => e,
             Ok(_) => panic!("应该超时"),
         };
         assert_eq!(e, Error::Timeout("测试"));
         assert_eq!(e.to_string(), "测试没在时限内做完");
+        assert!(t.elapsed().as_secs() < 3);
+    }
+
+    #[test]
+    fn cancel_kills_the_program() {
+        let s = Scratch::new().unwrap();
+        let cancel = Cancel::new();
+        let c = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            c.cancel();
+        });
+        let t = std::time::Instant::now();
+        let e = run(
+            std::process::Command::new("/bin/sleep").arg("5"),
+            &s,
+            std::time::Duration::from_secs(60),
+            "测试",
+            &cancel,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(e, Error::Cancelled);
         assert!(t.elapsed().as_secs() < 3);
     }
 

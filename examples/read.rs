@@ -1,4 +1,4 @@
-//! 在终端里看「读」的结果（命令行 `engine-word call word_read` 在 Phase 5 做，之前先用这个）：
+//! 在终端里看「读」的结果，只要给模型的文字（命令行 `engine-word call word_read` 交回整份 JSON）：
 //!
 //!   cargo run --example read -- <文件.docx> [从第几段起] [最多几段]
 //!

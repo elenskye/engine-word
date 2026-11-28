@@ -1,12 +1,14 @@
 //! engine-word：Peck、Pith、Pomelo 共用的 Word 引擎。
 //!
-//! v0.2.0 在做（「底子与读」）。设计见 `docs/design.md`，版本见 `ROADMAP.md`。
+//! v0.2.0「底子与读」。设计见 `docs/design.md`，版本见 `ROADMAP.md`，工具包的接线见 `docs/toolkit.md`。
 //!
+//! - `tools`：给 Agent 的工具包（`word_read`、`word_outline`、`word_find`，engine-core 的格式）；命令行 `engine-word`
 //! - `document`：`Document::open`（不是 docx、损坏、加了密码分开报）、`sniff`（认格式）
 //! - `read`：按段落编号读给模型，带格式标记；脚注、页眉页脚、批注分开列
+//! - `find`：统一的 find（engine-core 的 `Finder`），位置是 `WordLoc`
 //! - `outline`：结构摘要（段落、样式用量、分节、表格）、`doc_text`、排版计划的预览
 //! - `verify`：用另一个解析器抽取各部件的文字和结构，比对前后
-//! - `legacy`：.doc、.rtf、.odt、Pages 只读文字（借 macOS 的 textutil 和 Pages）
+//! - `legacy`：.doc、.rtf、.odt、Pages 只读文字（借 macOS 的 textutil 和 Pages）；`legacy::open` 认格式后打开
 //! - `plan`：排版计划的格式（v0.4 的排版用，`outline::preview` 也用）
 //! - `package`：.docx 的 OPC 压缩包，没改的部件按原压缩字节复制
 //! - `xml`：可编辑的 XML 树，没改的标签和文字按原字节写回
@@ -14,6 +16,7 @@
 
 pub mod document;
 pub mod error;
+pub mod find;
 pub mod legacy;
 pub mod outline;
 pub mod package;
@@ -21,11 +24,14 @@ pub mod plan;
 pub mod read;
 #[cfg(feature = "samples")]
 pub mod samples;
+pub mod tools;
 pub mod verify;
 pub mod xml;
 
 pub use document::{Document, sniff};
+pub use engine_core::{Cancel, Cancelled};
 pub use error::{Error, Format, Result};
+pub use find::{Scope, WordLoc};
 pub use read::{ReadOptions, Reading, View};
 
 /// 引擎版本，和 `Cargo.toml` 一致。

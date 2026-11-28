@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::outline::{self, Outline, StyleDef, TableInfo};
 use crate::package::{Package, relationships};
-use crate::{NS_M, NS_R, NS_W, Result};
+use crate::{Error, NS_M, NS_R, NS_W, Result};
 
 const NS_MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 
@@ -55,12 +55,19 @@ impl Parts {
     };
 }
 
+/// 一次读多少、读哪些。正文到 `limit` 段或 `max_chars` 字就停（不拆段）；停在表格中间时把表格读完，
+/// 剩下的表格太长（超过又一份 `limit` 段或 `max_chars` 字）就停在一行的末尾。
+///
+/// 脚注、尾注、批注跟着正文走：只列这次读到的正文里引用的（正文里没引用的在第 1 段起的那次列）；
+/// 页眉页脚在第 1 段起的那次列。不读正文（`parts.body` 为假）时全部列出。
 #[derive(Clone, Copy, Debug)]
 pub struct ReadOptions {
     /// 从正文第几段起（从 1 起）
     pub from: usize,
-    /// 最多几段；表格不拆开，最后一个表格读完为止
+    /// 最多几段
     pub limit: usize,
+    /// 正文最多多少字（按给模型的文字算）
+    pub max_chars: usize,
     pub parts: Parts,
     pub view: View,
 }
@@ -70,10 +77,22 @@ impl Default for ReadOptions {
         ReadOptions {
             from: 1,
             limit: 200,
+            max_chars: 20_000,
             parts: Parts::BODY,
             view: View::Marked,
         }
     }
+}
+
+impl ReadOptions {
+    /// 整份读完（find、结构摘要用）
+    pub const ALL: ReadOptions = ReadOptions {
+        from: 1,
+        limit: usize::MAX,
+        max_chars: usize::MAX,
+        parts: Parts::ALL,
+        view: View::Plain,
+    };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -148,6 +167,8 @@ pub struct Para {
     pub copy: bool,
     /// 批注的第一段：谁批的、批在哪一段哪几个字
     pub about: Option<String>,
+    /// 脚注、尾注、批注：在正文第几段（第一次引用、批注开头所在的段）；正文里没引用的是 None
+    pub at: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -460,8 +481,114 @@ fn number(map: &mut HashMap<String, usize>, id: &str) {
     map.entry(id.to_string()).or_insert(n);
 }
 
-/// 一个段落：编号以外的部分
-fn paragraph(p: Node, styles: &Styles, refs: &Refs, view: View) -> Para {
+/// 域的种类（给模型看的不能改的原因），按要紧的先后排：一段碰到几种域时取最前面的
+const FIELD_KINDS: &[&str] = &[
+    "域（目录）",
+    "域（参考文献表）",
+    "域（引文）",
+    "域（页码）",
+    "域（交叉引用）",
+    "域（题注编号）",
+    "域（超链接）",
+    "域（日期）",
+    "域（插件）",
+    "域",
+];
+
+/// 域代码 → 种类
+fn field_kind(instr: &str) -> &'static str {
+    let mut words = instr.split_whitespace();
+    let first = words.next().unwrap_or("").to_ascii_uppercase();
+    let second = words.next().unwrap_or("").to_ascii_uppercase();
+    let at = |k: usize| FIELD_KINDS[k];
+    match first.as_str() {
+        "TOC" => at(0),
+        "BIBLIOGRAPHY" => at(1),
+        "CITATION" => at(2),
+        "ADDIN" if second.contains("BIBL") || second.contains("REFLIST") => at(1),
+        "ADDIN"
+            if second.contains("ZOTERO") || second.contains("CITE") || second.contains("CSL") =>
+        {
+            at(2)
+        }
+        "ADDIN" if instr.to_ascii_uppercase().contains("CITATION") => at(2),
+        "ADDIN" => at(8),
+        "PAGE" | "NUMPAGES" | "SECTIONPAGES" | "SECTION" => at(3),
+        "REF" | "PAGEREF" | "NOTEREF" | "STYLEREF" => at(4),
+        "SEQ" => at(5),
+        "HYPERLINK" => at(6),
+        "DATE" | "TIME" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" => at(7),
+        _ => at(9),
+    }
+}
+
+/// 每段碰到的域：段里开始、结束的，和从前面的段开始、还没结束的（参考文献表、目录的结果常跨好几段）。
+/// 只有到了结果部分（`separate` 之后）的域才带进下一段；域代码在段末还没完的（坏了的域）不往下带。
+/// `ps` 是同一个部件里按文档顺序的段落。
+fn fields(ps: &[Node]) -> HashMap<NodeId, &'static str> {
+    let mut instr: Vec<String> = Vec::new();
+    let mut separated: Vec<bool> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let mut out = HashMap::new();
+    for p in ps {
+        let mut touched = open.clone();
+        let own = p.descendants().skip(1).filter(|d| {
+            d.is_element()
+                && d.tag_name().namespace() == Some(NS_W)
+                && d.ancestors().skip(1).find(|a| is(a, "p")).map(|a| a.id()) == Some(p.id())
+        });
+        for d in own {
+            match d.tag_name().name() {
+                "fldSimple" => {
+                    instr.push(d.attribute((NS_W, "instr")).unwrap_or("").to_string());
+                    separated.push(true);
+                    touched.push(instr.len() - 1);
+                }
+                "fldChar" => match d.attribute((NS_W, "fldCharType")) {
+                    Some("begin") => {
+                        instr.push(String::new());
+                        separated.push(false);
+                        open.push(instr.len() - 1);
+                        touched.push(instr.len() - 1);
+                    }
+                    Some("separate") => {
+                        if let Some(&i) = open.last() {
+                            separated[i] = true;
+                        }
+                    }
+                    Some("end") => {
+                        open.pop();
+                    }
+                    _ => {}
+                },
+                "instrText" => {
+                    if let Some(&i) = open.last() {
+                        instr[i].push_str(d.text().unwrap_or(""));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let kind = touched
+            .iter()
+            .map(|&i| field_kind(&instr[i]))
+            .min_by_key(|k| FIELD_KINDS.iter().position(|x| x == k));
+        if let Some(k) = kind {
+            out.insert(p.id(), k);
+        }
+        open.retain(|&i| separated[i]);
+    }
+    out
+}
+
+/// 一个段落：编号以外的部分。`field` 是这段碰到的域（`fields`）
+fn paragraph(
+    p: Node,
+    styles: &Styles,
+    refs: &Refs,
+    view: View,
+    field: Option<&'static str>,
+) -> Para {
     let ppr = child(p, "pPr");
     let mut list = Vec::new();
     let mut text_chars = 0;
@@ -518,8 +645,8 @@ fn paragraph(p: Node, styles: &Styles, refs: &Refs, view: View) -> Para {
         .and_then(|pr| child(pr, "vMerge"))
         .is_some_and(|v| wval(v) != Some("restart"));
     let nested = p.ancestors().filter(|a| is(a, "tbl")).count() > 1;
-    let fixed = if has_w(&["fldChar", "fldSimple", "instrText"]) {
-        Some("域（页码、目录这类）")
+    let fixed = if let Some(f) = field {
+        Some(f)
     } else if textbox || p.ancestors().skip(1).any(|a| is(&a, "txbxContent")) {
         Some("文本框")
     } else if in_sdt {
@@ -576,6 +703,7 @@ fn paragraph(p: Node, styles: &Styles, refs: &Refs, view: View) -> Para {
             .ancestors()
             .any(|a| a.tag_name().name() == "Fallback" && a.tag_name().namespace() == Some(NS_MC)),
         about: None,
+        at: None,
     }
 }
 
@@ -620,6 +748,7 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
     // 脚注、尾注、批注的显示编号；批注批在哪、批的是哪几个字
     let mut refs = Refs::default();
     let mut anchors: HashMap<String, (usize, String)> = HashMap::new();
+    let mut note_at: HashMap<(bool, String), usize> = HashMap::new();
     let mut open: Vec<String> = Vec::new();
     for d in body
         .descendants()
@@ -634,8 +763,21 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
                 .unwrap_or(0)
         };
         match d.tag_name().name() {
-            "footnoteReference" => number(&mut refs.footnotes, id),
-            "endnoteReference" => number(&mut refs.endnotes, id),
+            "footnoteReference" | "endnoteReference" => {
+                let foot = d.tag_name().name() == "footnoteReference";
+                number(
+                    if foot {
+                        &mut refs.footnotes
+                    } else {
+                        &mut refs.endnotes
+                    },
+                    id,
+                );
+                let at = at();
+                if at > 0 {
+                    note_at.entry((foot, id.to_string())).or_insert(at);
+                }
+            }
             "commentRangeStart" => {
                 number(&mut refs.comments, id);
                 anchors
@@ -687,24 +829,27 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
 
     let total = ps.len();
     let from = opts.from.max(1);
+    if opts.parts.body && from > total && total > 0 {
+        return Err(Error::BadRange(format!(
+            "没有第 {from} 段：正文一共 {total} 段"
+        )));
+    }
+    let field = fields(&ps);
     let mut paras = Vec::new();
     let mut tables: Vec<TableInfo> = Vec::new();
     let mut next = None;
+    // 这次读到正文第几段（含）
+    let mut end = from - 1;
     if opts.parts.body && from <= total {
-        let outer = |p: &Node| {
-            p.ancestors()
-                .filter(|a| is(a, "tbl"))
-                .last()
-                .map(|t| t.id())
-        };
-        let mut end = (from + opts.limit.max(1) - 1).min(total);
-        while end < total && outer(&ps[end - 1]).is_some() && outer(&ps[end]) == outer(&ps[end - 1])
-        {
-            end += 1;
-        }
-        for (i, p) in ps.iter().enumerate().take(end).skip(from - 1) {
+        // 最外层的表格、最外层表格的行
+        let outer =
+            |p: &Node, name: &str| p.ancestors().filter(|a| is(a, name)).last().map(|t| t.id());
+        let limit = opts.limit.max(1);
+        let (mut count, mut used, mut extra, mut extra_chars) = (0, 0, 0, 0);
+        let mut stopping = false;
+        for (i, p) in ps.iter().enumerate().skip(from - 1) {
             let no = i + 1;
-            let mut para = paragraph(*p, &styles, &refs, opts.view);
+            let mut para = paragraph(*p, &styles, &refs, opts.view, field.get(&p.id()).copied());
             debug_assert_eq!(para.plain, outline.paragraphs[i].text);
             para.para = no;
             let tc = p.ancestors().find(|a| is(a, "tc"));
@@ -735,10 +880,47 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
                 _ if in_box => (Container::TextBox, format!("文本框里（第 {no} 段）")),
                 _ => (Container::Body, format!("第 {no} 段")),
             };
+            let n = if para.copy {
+                0
+            } else {
+                para.text.chars().count()
+            };
+            if stopping {
+                extra += 1;
+                extra_chars += n;
+            } else {
+                count += 1;
+                used += n;
+            }
             paras.push(para);
+            end = no;
+            if !stopping && (count >= limit || used >= opts.max_chars) {
+                stopping = true;
+            }
+            if stopping {
+                // 停在表格中间：读完这个表格；剩下的太长就停在一行的末尾
+                let Some(t) = outer(p, "tbl") else { break };
+                let Some(q) = ps.get(no) else { break };
+                if outer(q, "tbl") != Some(t) {
+                    break;
+                }
+                if (extra >= limit || extra_chars >= opts.max_chars)
+                    && outer(q, "tr") != outer(p, "tr")
+                {
+                    break;
+                }
+            }
         }
         next = (end < total).then_some(end + 1);
     }
+    // 脚注、尾注、批注跟着正文走（`ReadOptions` 的说明）
+    let listed = |at: Option<usize>| {
+        !opts.parts.body
+            || match at {
+                Some(a) => a >= from && a <= end,
+                None => from == 1,
+            }
+    };
 
     // 脚注、尾注、批注、页眉页脚
     let mut counts = Counts::default();
@@ -762,9 +944,15 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
             continue;
         }
         let name = if foot { "脚注" } else { "尾注" };
+        let all: Vec<Node> = d.descendants().filter(|n| is(n, "p")).collect();
+        let field = fields(&all);
         for note in list {
             let id_s = note.attribute((NS_W, "id")).unwrap_or("");
             let id: i64 = id_s.parse().unwrap_or(0);
+            let at = note_at.get(&(foot, id_s.to_string())).copied();
+            if !listed(at) {
+                continue;
+            }
             let base = match map.get(id_s) {
                 Some(k) => format!("{name} {k}"),
                 None => format!("{name}（正文里没有引用，id {id}）"),
@@ -772,8 +960,9 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
             let nps: Vec<Node> = note.descendants().filter(|n| is(n, "p")).collect();
             let many = nps.len() > 1;
             for (k, p) in nps.into_iter().enumerate() {
-                let mut para = paragraph(p, &styles, &refs, opts.view);
+                let mut para = paragraph(p, &styles, &refs, opts.view, field.get(&p.id()).copied());
                 para.para = k + 1;
+                para.at = at;
                 para.container = if foot {
                     Container::Footnote { id }
                 } else {
@@ -795,9 +984,15 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
         let list: Vec<Node> = d.descendants().filter(|n| is(n, "comment")).collect();
         counts.comments = list.len();
         if opts.parts.comments {
+            let all: Vec<Node> = d.descendants().filter(|n| is(n, "p")).collect();
+            let field = fields(&all);
             for (order, c) in list.into_iter().enumerate() {
                 let id_s = c.attribute((NS_W, "id")).unwrap_or("");
                 let id: i64 = id_s.parse().unwrap_or(0);
+                let at = anchors.get(id_s).map(|a| a.0).filter(|a| *a > 0);
+                if !listed(at) {
+                    continue;
+                }
                 let k = refs.comments.get(id_s).copied().unwrap_or(order + 1);
                 let author = c.attribute((NS_W, "author")).unwrap_or("");
                 let mut about = String::new();
@@ -814,8 +1009,10 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
                     }
                 }
                 for (i, p) in c.descendants().filter(|n| is(n, "p")).enumerate() {
-                    let mut para = paragraph(p, &styles, &refs, opts.view);
+                    let mut para =
+                        paragraph(p, &styles, &refs, opts.view, field.get(&p.id()).copied());
                     para.para = i + 1;
+                    para.at = at;
                     para.container = Container::Comment { id };
                     para.label = if i == 0 {
                         format!("批注 {k}")
@@ -879,10 +1076,12 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
     parts_seen.dedup();
     counts.headers = parts_seen.len();
     let mut headers = Vec::new();
-    if opts.parts.headers {
+    if opts.parts.headers && (!opts.parts.body || from == 1) {
         for (part, footer, kind, secs) in &used {
             let Ok(x) = pkg.get_str(part) else { continue };
             let d: Tree = outline::parse(&x).map_err(|e| e.in_part(part))?;
+            let all: Vec<Node> = d.descendants().filter(|n| is(n, "p")).collect();
+            let field = fields(&all);
             let what = match (footer, kind) {
                 (false, HeaderKind::Default) => "页眉",
                 (false, HeaderKind::First) => "首页页眉",
@@ -895,7 +1094,7 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
             let hps: Vec<Node> = d.descendants().filter(|n| is(n, "p")).collect();
             let many = hps.len() > 1;
             for (k, p) in hps.into_iter().enumerate() {
-                let mut para = paragraph(p, &styles, &refs, opts.view);
+                let mut para = paragraph(p, &styles, &refs, opts.view, field.get(&p.id()).copied());
                 para.para = k + 1;
                 let section = secs[0];
                 para.container = if *footer {
@@ -933,6 +1132,63 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
     })
 }
 
+/// 只有纯文字的旧格式（.doc、.rtf、.odt 借 textutil 读出的，一行一段）照同样的编号和分段读：
+/// 没有格式标记、样式、表格、脚注这些，`view` 总是 `Plain`。
+pub fn from_text(text: &str, opts: &ReadOptions) -> Result<Reading> {
+    let lines: Vec<String> = text.lines().map(|l| l.replace('\u{c}', "")).collect();
+    let total = lines.len();
+    let from = opts.from.max(1);
+    if opts.parts.body && from > total && total > 0 {
+        return Err(Error::BadRange(format!(
+            "没有第 {from} 段：一共 {total} 段"
+        )));
+    }
+    let mut paras = Vec::new();
+    let mut end = from - 1;
+    if opts.parts.body {
+        let mut used = 0;
+        for (i, line) in lines.iter().enumerate().skip(from - 1) {
+            let no = i + 1;
+            used += line.chars().count();
+            paras.push(Para {
+                container: Container::Body,
+                para: no,
+                label: format!("第 {no} 段"),
+                style: String::new(),
+                heading: 0,
+                list: None,
+                text: line.clone(),
+                plain: line.clone(),
+                fixed: line.trim().is_empty().then_some("空段"),
+                keep: None,
+                has: Vec::new(),
+                copy: false,
+                about: None,
+                at: None,
+            });
+            end = no;
+            if paras.len() >= opts.limit.max(1) || used >= opts.max_chars {
+                break;
+            }
+        }
+    }
+    Ok(Reading {
+        view: View::Plain,
+        total,
+        paras,
+        next: (opts.parts.body && end < total).then_some(end + 1),
+        tables: Vec::new(),
+        notes: Vec::new(),
+        headers: Vec::new(),
+        comments: Vec::new(),
+        counts: Counts::default(),
+        parts: Parts {
+            body: opts.parts.body,
+            ..Parts::ALL
+        },
+    })
+}
+
 fn meta(p: &Para, with_place: bool) -> Vec<String> {
     let mut m = Vec::new();
     if with_place && !matches!(p.container, Container::Body) {
@@ -945,6 +1201,11 @@ fn meta(p: &Para, with_place: bool) -> Vec<String> {
         )
     };
     m.extend(p.has.iter().filter(|h| !same(h)).cloned());
+    if let (Container::Footnote { .. } | Container::Endnote { .. }, Some(at)) = (&p.container, p.at)
+        && p.para == 1
+    {
+        m.push(format!("在第 {at} 段"));
+    }
     if let Some(a) = &p.about {
         m.push(a.clone());
     }
@@ -979,8 +1240,20 @@ fn line(out: &mut String, head: &str, m: &[String], text: &str) {
 }
 
 impl Reading {
-    /// 给模型看的文字：每段「[编号] 文字」，表格前写一行表头，脚注、页眉、批注各成一节，最后说还有什么、怎么接着读。
+    /// 给模型看的文字：`content` 加上最后说还有什么没列、怎么接着读。
     pub fn to_text(&self) -> String {
+        let mut out = self.content();
+        if let Some(r) = self.rest() {
+            let _ = writeln!(out, "\n{r}");
+        }
+        if let Some(n) = self.next {
+            let _ = writeln!(out, "接着读：从第 {n} 段起。");
+        }
+        out
+    }
+
+    /// 读出来的内容：每段「[编号] 文字」，表格前写一行表头，脚注、页眉、批注各成一节。
+    pub fn content(&self) -> String {
         let mut out = String::new();
         if self.parts.body {
             match (self.paras.first(), self.paras.last()) {
@@ -1026,6 +1299,11 @@ impl Reading {
                 line(&mut out, &p.label, &meta(p, false), display_text(p));
             }
         }
+        out
+    }
+
+    /// 没要的部分：「还有脚注 3 条、批注 2 条没列出来。」
+    pub fn rest(&self) -> Option<String> {
         let mut rest = Vec::new();
         let c = &self.counts;
         if !self.parts.notes && c.footnotes > 0 {
@@ -1040,12 +1318,6 @@ impl Reading {
         if !self.parts.comments && c.comments > 0 {
             rest.push(format!("批注 {} 条", c.comments));
         }
-        if !rest.is_empty() {
-            let _ = writeln!(out, "\n还有{}没列出来。", rest.join("、"));
-        }
-        if let Some(n) = self.next {
-            let _ = writeln!(out, "接着读：从第 {n} 段起。");
-        }
-        out
+        (!rest.is_empty()).then(|| format!("还有{}没列出来。", rest.join("、")))
     }
 }

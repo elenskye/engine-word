@@ -9,10 +9,13 @@
 //! 写出的文件和 Pith 的对照逐字节一样；每个 XML 部件解析后原样写回（Phase 2）。
 //! `outline`、`doc_text`、`verify::snapshot`、计划预览和 Pith 的对照逐字段一样；「读」的编号和纯文字和
 //! `outline` 一样，脚注、页眉页脚、批注都读得出（Phase 3）。.doc 认得出，macOS 上用 textutil 读得出字（Phase 4）。
+//! 工具包（Phase 5）：`word_read` 照 `next` 一页页读完，段落不重不漏，脚注、批注合起来一条不少；
+//! 从每份文件里挑段落截一句去 `word_find`，要在原处找到；`word_outline` 出得来。
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
+use engine_word::Cancel;
 use engine_word::package::Package;
 use engine_word::plan::Plan;
 use engine_word::read::{Parts, ReadOptions};
@@ -168,9 +171,9 @@ fn check_docx(bytes: &[u8], base: Option<&Value>, problems: &mut Vec<String>) ->
         let o = doc.outline().unwrap();
         let r = doc
             .read(&ReadOptions {
-                limit: usize::MAX / 2,
                 parts: Parts::ALL,
-                ..Default::default()
+                view: engine_word::View::Marked,
+                ..ReadOptions::ALL
             })
             .unwrap();
         let same = r.paras.len() == o.paragraphs.len()
@@ -202,13 +205,142 @@ fn check_docx(bytes: &[u8], base: Option<&Value>, problems: &mut Vec<String>) ->
     note
 }
 
+/// Phase 5：工具包在真实文件上跑一遍
+fn check_tools(f: &Path, problems: &mut Vec<String>) -> String {
+    use engine_core::cli::LocalHost;
+    use serde_json::json;
+    let host = LocalHost { yes: false };
+    let cancel = Cancel::new();
+    let ctx = host.ctx(&cancel);
+    let file = f.to_str().unwrap();
+    let call = |name: &str, args: Value| engine_word::tools::call(name, &args, &ctx);
+    // 一页页读完
+    let mut args = json!({ "file": file });
+    let (mut seen, mut notes, mut pages) = (Vec::new(), Vec::new(), 0);
+    let mut total;
+    let mut paras: Vec<(u64, String, Value)> = Vec::new();
+    loop {
+        let out = match call("word_read", args.clone()) {
+            Ok(o) => o,
+            Err(e) => {
+                problems.push(format!("word_read：{}（{}）", e.message, e.kind));
+                return String::new();
+            }
+        };
+        pages += 1;
+        total = out.data["total"].as_u64().unwrap();
+        for p in out.data["paras"].as_array().unwrap() {
+            let n = p["para"].as_u64().unwrap();
+            seen.push(n);
+            paras.push((
+                n,
+                p["plain"].as_str().unwrap().to_string(),
+                p["container"].clone(),
+            ));
+        }
+        for k in ["notes", "comments"] {
+            for p in out.data[k].as_array().unwrap() {
+                notes.push(p["label"].as_str().unwrap().to_string());
+            }
+        }
+        match out.next {
+            Some(n) => args
+                .as_object_mut()
+                .unwrap()
+                .extend(n.as_object().unwrap().clone()),
+            None => break,
+        }
+        if pages > 10_000 {
+            problems.push("word_read 读不完".into());
+            break;
+        }
+    }
+    if seen != (1..=total).collect::<Vec<_>>() {
+        problems.push("word_read 一页页读下来段落有重有漏".into());
+    }
+    if let Ok(doc) = Document::open(&std::fs::read(f).unwrap_or_default()) {
+        let all = doc
+            .read(&ReadOptions {
+                parts: Parts::ALL,
+                ..ReadOptions::ALL
+            })
+            .unwrap();
+        let mut want: Vec<String> = all
+            .notes
+            .iter()
+            .chain(&all.comments)
+            .map(|p| p.label.clone())
+            .collect();
+        let mut got = notes.clone();
+        want.sort();
+        got.sort();
+        if got != want {
+            problems.push(format!(
+                "分页读的脚注、批注 {} 条，整份读 {} 条",
+                got.len(),
+                want.len()
+            ));
+        }
+    }
+    // 挑段落截一句去找：要在原处找到
+    let mut seed: u64 = 0x2545_F491_4F6C_DD1D ^ total;
+    let mut pick = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let candidates: Vec<&(u64, String, Value)> = paras
+        .iter()
+        .filter(|(_, t, _)| t.trim().chars().count() >= 16)
+        .collect();
+    let (mut tried, mut found) = (0, 0);
+    for _ in 0..candidates.len().min(20) {
+        let (n, text, container) = candidates[pick() as usize % candidates.len()];
+        let chars: Vec<char> = text.chars().collect();
+        let len = 12.min(chars.len());
+        let start = pick() as usize % (chars.len() - len + 1);
+        let q: String = chars[start..start + len].iter().collect();
+        if q.trim().chars().count() < 6 {
+            continue;
+        }
+        tried += 1;
+        match call(
+            "word_find",
+            json!({ "file": file, "query": q, "max_hits": 100 }),
+        ) {
+            Ok(out) => {
+                let hits = out.data["hits"].as_array().unwrap();
+                if hits.iter().any(|h| {
+                    h["location"]["para"] == json!(n)
+                        && h["location"]["in"] == container["in"]
+                        && h["how"] == "phrase"
+                }) {
+                    found += 1;
+                } else {
+                    problems.push(format!("第 {n} 段的「{q}」没在原处找到"));
+                }
+            }
+            Err(e) => problems.push(format!("word_find：{}", e.message)),
+        }
+    }
+    let outline = match call("word_outline", json!({ "file": file })) {
+        Ok(o) => format!("标题 {}", o.data["headings_total"]),
+        Err(e) => {
+            problems.push(format!("word_outline：{}", e.message));
+            String::new()
+        }
+    };
+    format!("；工具：读 {pages} 页、{total} 段，找 {found}/{tried}，{outline}")
+}
+
 /// Phase 4：旧格式和 Pages 读得出字（macOS）。同名的 .txt（Pith 以前用 textutil 转的）在的话，读出来要逐字一样；
 /// Pages 导出的 .docx 要打得开、读得了。
 fn check_legacy(f: &Path, list: &[PathBuf], problems: &mut Vec<String>) -> String {
     if !cfg!(target_os = "macos") {
         return "不是 macOS，跳过".into();
     }
-    let t = match legacy::text_at(f) {
+    let t = match legacy::text_at(f, &Cancel::new()) {
         Ok(t) => t,
         Err(e) => {
             problems.push(format!("读不出字：{e}（{:?}）", e.detail()));
@@ -231,7 +363,7 @@ fn check_legacy(f: &Path, list: &[PathBuf], problems: &mut Vec<String>) -> Strin
         }
     }
     if t.format == Format::Pages {
-        match legacy::pages_to_docx_at(f).and_then(|d| Document::open(&d)) {
+        match legacy::pages_to_docx_at(f, &Cancel::new()).and_then(|d| Document::open(&d)) {
             Ok(doc) => {
                 let r = doc.read(&ReadOptions::default()).unwrap();
                 note.push_str(&format!("，导出的 .docx 读出 {} 段", r.total));
@@ -262,7 +394,7 @@ fn real_files() {
             .map(|x| x.to_string_lossy().to_lowercase())
             .unwrap_or_default();
         let mut problems = Vec::new();
-        let note = match ext.as_str() {
+        let mut note = match ext.as_str() {
             "docx" | "docm" | "dotx" | "dotm" => {
                 let bytes = std::fs::read(f).unwrap();
                 docx += 1;
@@ -288,6 +420,9 @@ fn real_files() {
             "pages" => check_legacy(f, &list, &mut problems),
             _ => continue,
         };
+        if cfg!(target_os = "macos") || !matches!(ext.as_str(), "doc" | "pages") {
+            note.push_str(&check_tools(f, &mut problems));
+        }
         if problems.is_empty() {
             println!("✓ {}：{note}", rel.display());
         } else {

@@ -1,6 +1,6 @@
 # engine-word 设计稿
 
-> v0.1.0 计划。依据站主 2026-11-26、11-27 定的事（`docs/decisions/0001`）和引擎开发准则（`CLAUDE.md`「一」到「五」）。工具清单的格式、调用上下文、命中类型照 engine-core 的设计稿（`engine-core/docs/design.md`）。下面的接口是草案，各版本的 Phase 里定稿，公共接口的变化由本机 Claude 审。
+> v0.1.0 起的计划，v0.2.0 的部分已定稿（§1 前三个工具、§2、§4）。依据站主 2026-11-26、11-27 定的事（`docs/decisions/0001`）和引擎开发准则（`CLAUDE.md`「一」到「五」）。工具清单的格式、调用上下文、命中类型照 engine-core 的设计稿（`engine-core/docs/design.md`）。下面的接口是草案，各版本的 Phase 里定稿，公共接口的变化由本机 Claude 审。
 
 ## 0. 现状
 
@@ -24,13 +24,13 @@
 
 ## 1. 工具清单草案
 
-照 engine-core §1 的字段，一个工具一份 `tools/<名字>.json`。下表是草案，每个工具的说明、参数和例子在它那一版的 Phase 里写定。所有工具都是本机的：`cost` 是 `local`，`confirm` 是 `never`。改文件的工具只交回新文件的字节（`writes: new_bytes`），写回原处还是另存由 App 定，所以不用确认。
+照 engine-core §1 的字段，一个工具一份 `tools/<名字>.json`。下表是草案，每个工具的说明、参数和例子在它那一版的 Phase 里写定（v0.2 的三个已定，见 `docs/toolkit.md`、`decisions/0004`；它们都收 .doc、.rtf、.odt 和 Pages）。所有工具都是本机的：`cost` 是 `local`，`confirm` 是 `never`。改文件的工具只交回新文件的字节（`writes: new_bytes`），写回原处还是另存由 App 定，所以不用确认。
 
 | 工具 | 版本 | 做什么 | 主要参数 | 结果 | 影响 |
 | --- | --- | --- | --- | --- | --- |
-| `word_read` | v0.2 | 按段落编号读正文，带格式标记；表格、脚注、页眉页脚、批注分开列 | `file`、`from`（段落编号）、`limit`（默认 200 段）、`parts`（正文 / 脚注 / 页眉页脚 / 批注）、`view`（`marked` 带格式标记 / `plain` 纯文字） | 每段「[编号] 文字」，不能改的段标原因；太长给 `next` | 只读 |
-| `word_outline` | v0.2 | 结构摘要：标题树、样式用量、分节、表格、图片和公式的个数 | `file` | 摘要文字 + 结构数据 | 只读 |
-| `word_find` | v0.2 | 找一个词或一句话 | `file`、`query`、`parts`、`paras`（段落范围）、`max_hits`、`context` | 每处：段落编号、所在容器、段内位置、前后文 | 只读 |
+| `word_read` | v0.2（已做） | 按段落编号读正文，带格式标记；表格、脚注、页眉页脚、批注分开列 | `file`、`from`（段落编号）、`limit`（默认 200 段）、`max_chars`（默认 2 万字）、`parts`（正文 / 脚注 / 页眉页脚 / 批注，默认全要）、`view`（`marked` 带格式标记 / `plain` 纯文字） | 每段「[编号] 文字」，不能改的段标原因；没读完给 `next` | 只读 |
+| `word_outline` | v0.2（已做） | 结构摘要：标题树、分节、表格、图片和公式的个数、样式用量 | `file`、`depth`（默认 3） | 摘要文字 + 结构数据 | 只读 |
+| `word_find` | v0.2（已做） | 找一个词或一句话 | `file`、`query`、`parts`、`paras`（段落范围）、`max_hits`、`context` | 每处：段落编号、所在容器、段内位置、前后文 | 只读 |
 | `word_create` | v0.3 | 中性文档或 Markdown → 新的 .docx | `doc`（§3 的 JSON）或 `markdown`、`look`（样子：自带的几种，或 App 给的模板） | 新文件的字节 + 段数、页面设置 | 新字节 |
 | `word_edit` | v0.3 | 润色写回：给几段的新文字，只改不同的字 | `file`、`edits`（每项：`para`、`starts_with`、`text`；空文字 = 删段，空行 = 在后面加段） | 新文件的字节 + 改了哪几段、核对结果 | 新字节 |
 | `word_check` | v0.4 | 只检查不改：字数（Word 的算法）、关键词、参考文献条数和外文占比、图表是否按章编号 | `file`、`items` | 每项的结果，找不到就说找不到 | 只读 |
@@ -58,6 +58,8 @@
 | `automation_denied` | 用户没给控制 Pages、Word 的权限 | 请用户在「系统设置 → 隐私与安全性 → 自动化」里允许 |
 | `timeout` | 借系统或别的 App 做的事超时（textutil 60 秒、Pages 导出 120 秒） | 请用户看一眼那个 App 是不是弹了对话框（比如要密码），再试 |
 | `file` | 读不了 App 给的本机文件 | 换文件，或请用户给权限 |
+| `bad_range` | 段落编号超出、范围写法不对（v0.2 加） | 先用 `word_outline` 看一共几段 |
+| `cancelled` | App 取消了（v0.2 加；engine-core 的通用种类） | 不用重试 |
 
 ## 2. Rust 接口草案
 
@@ -69,14 +71,18 @@
 - `package::Package`、`xml::XmlDoc` 和 `package::{relationships, story_parts}` 照 Pith 原样公开，名字和字段不改，Pith 接入时直接换路径。
 - `outline`（`read`、`preview`、`doc_text`、`snippet` 和它们的类型）、`plan::Plan`、`verify`（`snapshot`、`story_of`、`compare`、`may_change`）照 Pith 原样搬（Phase 3），JSON 字段不改；`verify` 里核对规范是否生效的部分跟排版在 v0.4 搬。`Document` 上有 `outline()`、`text()`、`read()`、`snapshot()`。
 - `read::ReadOptions { from, limit, parts: Parts { body, notes, headers, comments }, view: View::{Marked, Plain} }` → `Reading { total, paras, next, tables, notes, headers, comments, counts }`，`Reading::to_text()` 是给模型的写法（§4）。
-- `legacy::{text, text_at, pages_to_docx, pages_to_docx_at}`（Phase 4，`decisions/0003`）。
+- `legacy::{text, text_at, pages_to_docx, pages_to_docx_at}`（Phase 4，`decisions/0003`），Phase 5 起都收 `&Cancel`（engine-core 的，根上再导出）。`legacy::open` / `open_at` → `Opened::{Word { format, doc }, Text(Text)}`，上面有 `format()`、`document()`、`read()`、`find()`：工具包从这里进。
+- `ReadOptions` 加了 `max_chars`（默认 2 万）和 `ReadOptions::ALL`（整份读）；`Para.at`；`Reading::content()`、`rest()`（`to_text` = 这两样加「接着读」）；`read::from_text`（只有文字的旧格式照同样的编号读）。读过头报 `BadRange`。
+- `find::{find, paras, Scope, WordLoc}`，`Document::find(&query, &scope, &cancel)`（Phase 5，§4）。
+- `Error` 加了 `BadRange`、`Cancelled` 和 `hint()`、`retry()`；`Format` 能序列化（`docx`、`pages`……）、有 `label()`。
+- `tools::{toolkit, manifest, call}`，命令行 `src/bin/engine-word.rs`（Phase 5）。
 
 ```rust
 let doc = Document::open(&bytes)?;          // NotDocx / Damaged / Locked 分开报（已做）
 doc.outline()?;                             // Outline：段落、样式用量、分节、表格（已做）
 doc.read(&ReadOptions { from: 1, limit: 200, parts, view: View::Marked })?;   // Reading，§4 的编号（已做）
 doc.text()?;                                // 纯文字（知识库、规范文件用；已做）
-doc.find(&query, &FindScope { parts, paras })?;                             // Found<WordLoc>（Phase 5）
+doc.find(&query, &Scope { parts, paras }, &cancel)?;                        // Found<WordLoc>（已做）
 
 create::docx(&neutral::Doc, &Look)?;        // Vec<u8>（v0.3）
 neutral::from_markdown(md, &sources);       // Markdown → 中性文档（v0.3）
@@ -84,10 +90,11 @@ edit::apply(&doc, &[Edit])?;                // (Vec<u8>, EditReport)，写出前
 format::apply(&doc, &Spec, &Plan)?;         // (Vec<u8>, Report)，写出前核对（v0.4）
 verify::compare(&before, &after, &Allowed)?;                                // Vec<Problem>
 
-legacy::text(&bytes)?; legacy::text_at(path)?;   // .doc、.rtf、.odt、Pages 只读文字（macOS；已做）
+legacy::open(&bytes, &cancel)?;             // Opened：.docx、Pages 成 Document，.doc、.rtf、.odt 成文字（已做）
+legacy::text(&bytes, &cancel)?;             // .doc、.rtf、.odt、Pages 只读文字（macOS；已做）
 pages::render(path, &pages, max_side)?;     // 页图（macOS，v0.6）
 
-tools::Toolkit                              // 实现 engine_core::call::Toolkit
+tools::toolkit()                            // engine_core::call::Toolkit<()>（已做）
 ```
 
 - 低层的 `package::Package`、`xml::XmlDoc` 也公开：Pith 的引文（留在 Pith）在它们上面读写内容控件和数据部件，接入后改用引擎的这两个类型。
@@ -130,17 +137,19 @@ Look  = 自带的几种（素净；Pomelo 的「柚儿园」「印刷」由 App 
 - **「读」的写法**（v0.2 Phase 3 定，`src/read.rs`）：
   - 每段一行「[编号] 文字」；有说明时写成「[编号]（说明；说明）文字」。说明依次是：在哪（表格格子、文本框里）、段里有的东西（图片、公式、文本框、「脚注 1」「批注 2」）、不能改的原因（「不能改：域（页码、目录这类）」；空段只写「空段」）。
   - 格式标记照 Pomelo：`# ` 标题（样式名「heading N」，没有就看大纲级别；样式写了大纲级别 9 就是正文，不再继承它基于的标题样式）、`- ` / `1. ` 列表（直接设的编号，项目符号看第 0 级）、`**粗**`、`*斜*`、`<u>下划线</u>`（只看 run 上直接设的格式），字面的 `*` 写成 `\*`，像标记的开头前面加 `\`。不能改的段只给纯文字。
-  - 不能改的原因：域（页码、目录、Zotero 引文这类）、文本框、内容控件、公式、修订、和上面的格子合并了、表格里的表格、只有图片、空段。不能整段删的原因：分节符、图片、脚注、书签或批注。比 Pomelo 多了内容控件（段内的也算，Pith 的引文是内容控件）、公式、修订、嵌套表格。
+  - 不能改的原因：域、文本框、内容控件、公式、修订、和上面的格子合并了、表格里的表格、只有图片、空段。域写出是哪种（目录、参考文献表、引文、页码、交叉引用、题注编号、超链接、日期、插件；Phase 5），结果跨好几段的域（参考文献表、目录）中间的段也算。不能整段删的原因：分节符、图片、脚注、书签或批注。比 Pomelo 多了内容控件（段内的也算，Pith 的引文是内容控件）、公式、修订、嵌套表格。
   - 段落的纯文字和 `outline` 一样（域代码、删除的文字、公式不算，插入的字算）；`mc:Fallback` 里的兼容副本编号照算、列的时候跳过。
   - 脚注、尾注按正文里第一次引用的先后编「脚注 N」（和 Word 显示的一样），位置用 `w:id`；批注按引用先后编「批注 N」，写上谁批的、批在第几段哪几个字；页眉页脚一个部件列一次，写上用它的那几节（「第 1–2 节页眉」「第 3 节偶数页页脚」）。
   - 最后一行说还有什么没列（脚注几条、页眉页脚几个、批注几条）、从第几段接着读。
+  - 分页（Phase 5）：到 `limit` 段或 `max_chars` 字就停，不拆段；停在表格中间时读完表格，剩下的太长就停在一行末尾。脚注、尾注、批注只列这次读到的正文里引用的（没引用的在从第 1 段读的那次），页眉页脚在从第 1 段读的那次列（`decisions/0004`）。
 - 脚注、尾注、页眉页脚、批注各自编号，读的时候单独列，位置写成「脚注 3」「第 2 节页眉」「批注 5」。
-- `WordLoc { container, para, chars }`：
-  - `container`：`Body`、`Table { table, row, col }`、`Footnote { id }`、`Endnote { id }`、`Header { section, kind }`、`Footer { section, kind }`、`Comment { id }`；
-  - `para`：段落编号（容器里的）；
-  - `chars`：段内第几个字到第几个字，从 0 起。
-- find 给模型的写法：「第 37 段」「表格 2 第 3 行第 1 格（第 52 段）」「脚注 4」。
-- find 的单元是一段：按段落取文字（域代码不算、删除文字不算），交给 engine-core 的 `Finder`。范围参数 `parts`、`paras`。
+- `WordLoc { container, para, label, chars }`（Phase 5 定）：
+  - `container`：`Body`、`Table { table, row, col }`、`TextBox`、`Footnote { id }`、`Endnote { id }`、`Header { section, kind }`、`Footer { section, kind }`、`Comment { id }`（JSON 里展开：`"in": "table", "table": 2, …`）；
+  - `para`：段落编号（正文用全文的，脚注、页眉、批注里的从 1 编）；
+  - `label`：给人看的位置，和「读」一样；
+  - `chars`：段内第几个字到第几个字（Unicode 字符，从 0 起，不含后一个）。
+- find 给模型的写法：「第 37 段」「表格 2 第 3 行第 1 格（第 52 段）」「脚注 4」「第 1–2 节页眉」「批注 2」。
+- find 的单元是「读」的一段：纯文字（域代码、删除文字、公式不算），兼容副本跳过，交给 engine-core 的 `Finder`。范围参数 `parts`、`paras`；给了 `paras` 时脚注、批注跟着引用它们的段落走，页眉页脚不找。
 
 ## 5. 润色写回（v0.3）
 
@@ -216,7 +225,7 @@ Look  = 自带的几种（素净；Pomelo 的「柚儿园」「印刷」由 App 
 ## 10. 还没定的
 
 - §4 的编号用 Pith 的段落编号（表格里的也编），Pomelo 接入时跟着改。这是 Claude 定的，审稿时再看一眼。
-- 段里有域的段落（真实论文里 Zotero 引文是域，655 段里有 58 段）这一版标「不能改」，照 Pomelo；v0.3 做润色时看要不要改成域外的字能改（`decisions/0001` 的润色范围）。
+- 带域的段落（真实终稿 655 段里：参考文献表 62 段、引文 30 段、目录 29 段）这一版标「不能改」，照 Pomelo、原因写出是哪种域；v0.3 做润色时看引文所在的段要不要改成域外的字能改（`decisions/0001` 的润色范围）。参考文献表、目录的段由 Zotero、Word 刷新，不该改。
 - 页图要不要直接依赖 engine-pdf（feature `pages`），还是只交回 PDF 字节、由 App 交给 engine-pdf（v0.6 定；倾向前者，App 少接一次线）。
 - 中性文档的 `Look` 自带几种、字体怎么挑（v0.3）。
 - Seeker 的简历模板填空归谁（v0.7）。

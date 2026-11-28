@@ -119,6 +119,23 @@ fn password_protected_word_is_locked() {
     assert_eq!(e.to_string(), "这份 Word 文件加了打开密码，打不开");
 }
 
+/// 真加了密码的 .docx：Pages 把合成文稿导出成 Word 时设了打开密码（测试用的密码，内容是合成的）
+#[test]
+fn a_real_encrypted_docx_is_locked() {
+    let bytes = include_bytes!("fixtures/locked-by-pages.docx");
+    assert_eq!(sniff(bytes), Format::Encrypted);
+    assert_eq!(err(bytes), Error::Locked);
+    let cancel = engine_word::Cancel::new();
+    assert!(matches!(
+        engine_word::legacy::open(bytes, &cancel),
+        Err(Error::Locked)
+    ));
+    assert_eq!(
+        engine_word::legacy::text(bytes, &cancel).unwrap_err(),
+        Error::Locked
+    );
+}
+
 #[test]
 fn truncated_zip_is_damaged() {
     let bytes = docx(DOC);
