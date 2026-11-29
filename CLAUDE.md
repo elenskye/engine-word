@@ -68,16 +68,15 @@ engine-word 是 Peck、Pith、Pomelo 共用的 Word 引擎（独立 Rust 库）�
 
 | 谁 | 在哪 | 做什么 | 不做什么 |
 | --- | --- | --- | --- |
-| 本机 Claude Code | 站主的 Mac，本仓库主目录 | 设计、写 Phase 计划、审核 Codex 和云端的改动、补测试、在 Mac 上跑检查和真实文件核对、合并、commit、打 tag | push |
+| 本机 Claude Code | 站主的 Mac，本仓库主目录 | 设计、写 Phase 计划、审核 Codex 的改动、补测试、在 Mac 上跑检查和真实文件核对、合并、commit、打 tag | push |
 | Codex | 站主的 Mac，本仓库主目录（不开 worktree） | 照 `ROADMAP.md` 当前 Phase 实施；做完写 `HANDOFF.md`，另列公共接口的变化、没验的、要 Claude 核对的事 | commit、打 tag、push；和 Claude 同时改同一批文件 |
-| 云端 Claude（站主的另一个账号） | Claude 云端，从 GitHub 拉本仓库 | 只做 engine-web 里不涉及 Mac 专属的部分（纯 Rust、Linux 上能测的）；做完在分支里更新 `HANDOFF.md`，写清哪些没在 Mac 上验 | 碰 `main`、打 tag、推别的分支；用真实密钥花钱；做别的引擎 |
 
-- 云端是 Linux，跑不了 PDFKit、Vision、借 Office 导出，也拿不到站主本机的真实文件和密钥。这些只在本机做。
+- 引擎都只在本机开发，不用云端（2026-11-29 站主定，总仓库 `docs/decisions/0014`）。
 - 接入某个 App（Peck、Pith、Pomelo）的改动在那个 App 的仓库里做，守它自己的 `CLAUDE.md`（版本、Git、边界）。在引擎仓库的会话里，三个 App 仓库只读。
 
 ### 改用到的引擎（2026-11-27 站主定，总仓库 `docs/decisions/0009`）
 
-- **能改谁**：一个引擎或 App 用到另一个引擎（`Cargo.toml` 里依赖它，或当期版本正在接它），它的本机会话就能直接改那个引擎、照那边的规矩提交和打 tag，不用另开会话、不用先问；隔几层用到的也算（Pith → engine-pdf → engine-core）。反过来不行：引擎的会话里 App 仓库只读，没用到的引擎也只读。云端 Claude 仍只做 engine-web。
+- **能改谁**：一个引擎或 App 用到另一个引擎（`Cargo.toml` 里依赖它，或当期版本正在接它），它的本机会话就能直接改那个引擎、照那边的规矩提交和打 tag，不用另开会话、不用先问；隔几层用到的也算（Pith → engine-pdf → engine-core）。反过来不行：引擎的会话里 App 仓库只读，没用到的引擎也只读。
 - **先读**：动之前读那个引擎的 `CLAUDE.md`、`HANDOFF.md`、`ROADMAP.md`；`git status` 里有别人没提交的改动，不动、先问。
 - **照它的规矩**：检查、版本、Git、边界都按被改引擎的 `CLAUDE.md`；分工照它的「二」（本机 Claude commit、打 tag，Codex 只改文件、交本机 Claude 审）。它的 `CHANGELOG.md`、`HANDOFF.md` 照常更新。
 - **接口**：加新接口、修 Bug 直接做；改名、删掉、改已有行为这类会让它别的调用方升级时要跟着改的，先问站主。
@@ -102,11 +101,9 @@ engine-word 是 Peck、Pith、Pomelo 共用的 Word 引擎（独立 Rust 库）�
 
 ## 四、Git
 
-- **提交说明**：`v<版本>: <description>`，英文一行，简约概括（可以直接写 `fix some problems`、`minor improvement`），不写正文。**不署名**：不加 `Co-Authored-By`、「Generated with」；`.claude/settings.json` 关掉 Claude Code 的默认署名。用仓库配好的 `user.name` / `user.email`，不改 git 配置。三方都一样。
+- **提交说明**：`v<版本>: <description>`，英文一行，简约概括（可以直接写 `fix some problems`、`minor improvement`），不写正文。**不署名**：不加 `Co-Authored-By`、「Generated with」；`.claude/settings.json` 关掉 Claude Code 的默认署名。用仓库配好的 `user.name` / `user.email`，不改 git 配置。Claude、Codex 都一样。
 - **本机**：在 `main` 上改。每一轮做完、检查通过后本机 Claude 自己 commit，再跑 `./scripts/clean.sh --round --yes`；每轮结束告诉站主这轮有哪几笔 commit（短哈希、说明、一句话做了什么）。
-- **云端分支**：从 GitHub 上的 `main` 开 `cloud/v<主>.<次>`（这一轮所属的版本，比如做 v0.3.0 用 `cloud/v0.3`），只推这一条分支。同一个版本同一时间只有一条云端分支。
-- **合并**：本机 Claude `git fetch` 下来审核，在 Mac 上跑 `./scripts/check.sh` 和真实文件核对，过了再并进本机的 `main`（merge，保留原提交）。不过关的写进 `HANDOFF.md`，云端在同一条分支上接着改。
-- **push**：`main` 和 tag 只由站主推；云端只推自己的 `cloud/v*` 分支。合并完的云端分支删不删由站主定。
+- **push**：`main` 和 tag 只由站主推。
 - 不 force push、不改写历史、不改远端设置。
 
 ## 五、通用的工程约定和边界
@@ -144,7 +141,7 @@ engine-word 是 Peck、Pith、Pomelo 共用的 Word 引擎（独立 Rust 库）�
   - 用系统 `textutil` 读 .doc、.rtf 的文字（Pages 走同一条路，读不了就说明）；
   - 借本机装的 Word 把 .docx 导出成 PDF，再交 engine-pdf 画页图；
   - 没装 Office 时，用系统快速查看拿第一页缩略图。
-  - 别的全是纯 Rust。云端 Claude 不做本引擎，Codex 在本机做。
+  - 别的全是纯 Rust。
 - **位置约定**（读、find、润色、批注共用）：
   - **段落编号**：正文里每个段落按文档顺序从 1 编号，表格里的段落也编（和 Pith docx-engine `outline` 的编号一致），「读」给的编号和 find、改动用的是同一套。
   - **所在容器**：正文、表格（第几个表格、第几行第几格）、脚注、尾注、页眉页脚（第几节、哪一种）、批注。脚注、页眉这些各自从 1 编号。

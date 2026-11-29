@@ -2,7 +2,7 @@
 
 现在：**v0.2.0 底子与读**已发（tag `v0.2.0`，2026-11-28；Phase 1–6 都是本机 Claude 直接做的，站主 2026-11-27、11-28 说）。下一版 v0.3.0「生成与润色」，开工前细化 Phase 表、站主看过再做。
 
-分工见 `CLAUDE.md`「二」：Codex 在本机实施，本机 Claude 审核、commit、打 tag；云端 Claude 不做本引擎。设计见 `docs/design.md`，范围见 `docs/decisions/0001`。
+分工见 `CLAUDE.md`「二」：Codex 在本机实施，本机 Claude 审核、commit、打 tag。设计见 `docs/design.md`，范围见 `docs/decisions/0001`。
 
 ## 版本表
 
