@@ -1,12 +1,12 @@
 [package]
 name = "engine-word"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Peck、Pith、Pomelo 共用的 Word 引擎：读、生成、润色写回、排版、独立核对"
 license = "UNLICENSED"
 publish = false
-exclude = ["local/", "tools/pith-baseline/", "samples/out/"]
+exclude = ["local/", "tools/pith-baseline/", "tools/old-baseline/", "samples/out/"]
 
 [features]
 default = []
@@ -14,7 +14,7 @@ default = []
 samples = []
 
 [dependencies]
-engine-core = { git = "https://github.com/elenskye/engine-core", tag = "v0.4.1" }
+engine-core = { git = "https://github.com/elenskye/engine-core", tag = "v0.5.0" }
 quick-xml = "^0.42.0"
 regex = "^1.13.1"
 roxmltree = "^0.21.2"

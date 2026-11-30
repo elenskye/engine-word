@@ -106,7 +106,8 @@ fn find_gives_container_paragraph_and_chars() {
         hit["location"],
         json!({
             "in": "table", "table": 1, "row": 1, "col": 3,
-            "para": 22, "label": "表格 1 第 1 行第 3 格（第 22 段）", "chars": [0, 3]
+            "para": 22, "key": engine_core::stable_id::of("标准差"),
+            "label": "表格 1 第 1 行第 3 格（第 22 段）", "chars": [0, 3]
         })
     );
     let out = call(

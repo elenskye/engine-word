@@ -1,0 +1,22 @@
+# 一次性工具：把旧代码原样复制进来，在样本上跑一遍，存成 v0.3 的对照（engine-word v0.3.0 Phase 1，`docs/decisions/0006`）。
+# 不属于 engine-word 的构建，不进 check.sh。Pith、Pomelo 仓库只读：
+#   src/pith_report.rs   ← pith    src-tauri/src/research/docx.rs（7405d78）
+#   src/pomelo_word.rs   ← pomelo  src-tauri/src/youzi/word.rs（b35b3f6）
+#   src/articles/docx.rs ← pomelo  src-tauri/src/modules/articles/docx.rs（b35b3f6）
+# 三份都没改；`articles/export.rs`、`print.rs` 是垫片。Pith 的报告还要 docx-engine、research-engine（按路径引，只读）。
+[package]
+name = "old-baseline"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+docx-engine = { path = "../../../../pith/crates/docx-engine" }
+research-engine = { path = "../../../../pith/crates/research-engine" }
+quick-xml = "0.42"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "^0.11.1"
+zip = { version = "9", default-features = false, features = ["deflate"] }

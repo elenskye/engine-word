@@ -65,7 +65,8 @@
         "type": "array",
         "items": {
           "type": "object"
-        }
+        },
+        "description": "每处：location（in、para、key、label、chars）、before、matched、after、how、source"
       },
       "total": {
         "type": "integer",

@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
+use engine_core::stable_id;
 use roxmltree::{Document as Tree, Node, NodeId};
 use serde::Serialize;
 
@@ -146,6 +147,9 @@ pub struct Para {
     pub container: Container,
     /// 段落编号：正文（含表格、文本框）用全文的编号，和 `outline` 一样；脚注、页眉、批注里从 1 编
     pub para: usize,
+    /// 段落的稳定编号（engine-core `stable_id`，按 `plain` 算）：文件别处改了这一段的编号不变，这一段的字改了就变。
+    /// 正文（含表格、文本框）在一份文件里不重；脚注、尾注、批注、每个页眉页脚部件各算各的
+    pub key: String,
     /// 给人看的位置：「第 37 段」「表格 2 第 3 行第 1 格（第 52 段）」「脚注 4」「第 1–2 节页眉」
     pub label: String,
     /// 样式名
@@ -582,6 +586,22 @@ fn fields(ps: &[Node]) -> HashMap<NodeId, &'static str> {
 }
 
 /// 一个段落：编号以外的部分。`field` 是这段碰到的域（`fields`）
+/// 段落的纯文字（和 `outline` 的一样）
+fn plain_text(p: Node) -> String {
+    let (mut list, mut n) = (Vec::new(), 0);
+    chars(p, Flags::default(), &mut list, &mut n);
+    list.into_iter().map(|(c, _)| c).collect()
+}
+
+/// 一串段落的稳定编号（按先后，重复的加 `-2`、`-3`）
+fn keys_of(ps: &[Node]) -> HashMap<NodeId, String> {
+    let texts: Vec<String> = ps.iter().map(|p| plain_text(*p)).collect();
+    ps.iter()
+        .map(|p| p.id())
+        .zip(stable_id::assign(texts.iter().map(String::as_str)))
+        .collect()
+}
+
 fn paragraph(
     p: Node,
     styles: &Styles,
@@ -690,6 +710,7 @@ fn paragraph(
     Para {
         container: Container::Body,
         para: 0,
+        key: String::new(),
         label: String::new(),
         style: styles.name(ppr.and_then(|pp| child(pp, "pStyle")).and_then(wval)),
         heading,
@@ -835,6 +856,7 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
         )));
     }
     let field = fields(&ps);
+    let keys = keys_of(&ps);
     let mut paras = Vec::new();
     let mut tables: Vec<TableInfo> = Vec::new();
     let mut next = None;
@@ -852,6 +874,7 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
             let mut para = paragraph(*p, &styles, &refs, opts.view, field.get(&p.id()).copied());
             debug_assert_eq!(para.plain, outline.paragraphs[i].text);
             para.para = no;
+            para.key = keys[&p.id()].clone();
             let tc = p.ancestors().find(|a| is(a, "tc"));
             let in_box = p.ancestors().skip(1).any(|a| is(&a, "txbxContent"));
             (para.container, para.label) = match tc {
@@ -946,6 +969,11 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
         let name = if foot { "脚注" } else { "尾注" };
         let all: Vec<Node> = d.descendants().filter(|n| is(n, "p")).collect();
         let field = fields(&all);
+        let in_notes: Vec<Node> = list
+            .iter()
+            .flat_map(|n| n.descendants().filter(|d| is(d, "p")))
+            .collect();
+        let keys = keys_of(&in_notes);
         for note in list {
             let id_s = note.attribute((NS_W, "id")).unwrap_or("");
             let id: i64 = id_s.parse().unwrap_or(0);
@@ -962,6 +990,7 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
             for (k, p) in nps.into_iter().enumerate() {
                 let mut para = paragraph(p, &styles, &refs, opts.view, field.get(&p.id()).copied());
                 para.para = k + 1;
+                para.key = keys[&p.id()].clone();
                 para.at = at;
                 para.container = if foot {
                     Container::Footnote { id }
@@ -986,6 +1015,11 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
         if opts.parts.comments {
             let all: Vec<Node> = d.descendants().filter(|n| is(n, "p")).collect();
             let field = fields(&all);
+            let in_comments: Vec<Node> = list
+                .iter()
+                .flat_map(|c| c.descendants().filter(|d| is(d, "p")))
+                .collect();
+            let keys = keys_of(&in_comments);
             for (order, c) in list.into_iter().enumerate() {
                 let id_s = c.attribute((NS_W, "id")).unwrap_or("");
                 let id: i64 = id_s.parse().unwrap_or(0);
@@ -1012,6 +1046,7 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
                     let mut para =
                         paragraph(p, &styles, &refs, opts.view, field.get(&p.id()).copied());
                     para.para = i + 1;
+                    para.key = keys[&p.id()].clone();
                     para.at = at;
                     para.container = Container::Comment { id };
                     para.label = if i == 0 {
@@ -1092,10 +1127,12 @@ pub fn read(pkg: &Package, opts: &ReadOptions) -> Result<Reading> {
             };
             let base = format!("{}{what}", sections_label(secs));
             let hps: Vec<Node> = d.descendants().filter(|n| is(n, "p")).collect();
+            let keys = keys_of(&hps);
             let many = hps.len() > 1;
             for (k, p) in hps.into_iter().enumerate() {
                 let mut para = paragraph(p, &styles, &refs, opts.view, field.get(&p.id()).copied());
                 para.para = k + 1;
+                para.key = keys[&p.id()].clone();
                 let section = secs[0];
                 para.container = if *footer {
                     Container::Footer {
@@ -1143,6 +1180,7 @@ pub fn from_text(text: &str, opts: &ReadOptions) -> Result<Reading> {
             "没有第 {from} 段：一共 {total} 段"
         )));
     }
+    let keys = stable_id::assign(lines.iter().map(String::as_str));
     let mut paras = Vec::new();
     let mut end = from - 1;
     if opts.parts.body {
@@ -1153,6 +1191,7 @@ pub fn from_text(text: &str, opts: &ReadOptions) -> Result<Reading> {
             paras.push(Para {
                 container: Container::Body,
                 para: no,
+                key: keys[i].clone(),
                 label: format!("第 {no} 段"),
                 style: String::new(),
                 heading: 0,

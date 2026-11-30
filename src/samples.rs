@@ -9,6 +9,9 @@
 
 use crate::package::Package;
 
+mod polish;
+pub use polish::build_polish;
+
 const W_NS_DECL: &str = concat!(
     r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
     r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
@@ -588,7 +591,12 @@ pub fn build_thesis_like() -> Package {
 /// 合成的毕业论文排版规范（示例，不代表任何学校的真实要求），v0.4 的排版用
 pub const THESIS_SPEC: &str = include_str!("../samples/spec/thesis-sample.json");
 
-/// 全部样本：(名字, 文档)。名字也是 `examples/make_samples` 写出的文件名和对照的文件名。
+/// 引擎自己加的样本（不在 Pith 的对照里）：(名字, 文档)。`polish` 是润色用的（v0.3）。
+pub fn more() -> Vec<(&'static str, Package)> {
+    vec![("polish", build_polish())]
+}
+
+/// 从 Pith 搬来的样本：(名字, 文档)。名字也是 `examples/make_samples` 写出的文件名和对照的文件名。
 pub fn all() -> Vec<(&'static str, Package)> {
     vec![
         ("sample", build()),

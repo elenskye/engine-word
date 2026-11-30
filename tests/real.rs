@@ -11,6 +11,7 @@
 //! `outline` 一样，脚注、页眉页脚、批注都读得出（Phase 3）。.doc 认得出，macOS 上用 textutil 读得出字（Phase 4）。
 //! 工具包（Phase 5）：`word_read` 照 `next` 一页页读完，段落不重不漏，脚注、批注合起来一条不少；
 //! 从每份文件里挑段落截一句去 `word_find`，要在原处找到；`word_outline` 出得来。
+//! 段落的稳定编号（v0.3 Phase 1）：分页读的和整份读的一样、一份文件里不重。
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -217,6 +218,7 @@ fn check_tools(f: &Path, problems: &mut Vec<String>) -> String {
     // 一页页读完
     let mut args = json!({ "file": file });
     let (mut seen, mut notes, mut pages) = (Vec::new(), Vec::new(), 0);
+    let mut keys: Vec<String> = Vec::new();
     let mut total;
     let mut paras: Vec<(u64, String, Value)> = Vec::new();
     loop {
@@ -232,6 +234,7 @@ fn check_tools(f: &Path, problems: &mut Vec<String>) -> String {
         for p in out.data["paras"].as_array().unwrap() {
             let n = p["para"].as_u64().unwrap();
             seen.push(n);
+            keys.push(p["key"].as_str().unwrap_or("").to_string());
             paras.push((
                 n,
                 p["plain"].as_str().unwrap().to_string(),
@@ -265,6 +268,18 @@ fn check_tools(f: &Path, problems: &mut Vec<String>) -> String {
                 ..ReadOptions::ALL
             })
             .unwrap();
+        // 段落的稳定编号（v0.3）：分页读的和整份读的一样，一份文件里不重，就是按纯文字算的那份
+        let whole: Vec<String> = all.paras.iter().map(|p| p.key.clone()).collect();
+        let plains = all.paras.iter().map(|p| p.plain.as_str());
+        if keys != whole || whole != engine_core::stable_id::assign(plains) {
+            problems.push("分页读的段落编号 key 和整份读的不一样".into());
+        }
+        let mut uniq = whole.clone();
+        uniq.sort();
+        uniq.dedup();
+        if uniq.len() != whole.len() {
+            problems.push("段落编号 key 有重复".into());
+        }
         let mut want: Vec<String> = all
             .notes
             .iter()

@@ -19,6 +19,8 @@ pub struct WordLoc {
     pub container: Container,
     /// 段落编号：正文（含表格、文本框）用全文的编号，脚注、页眉、批注里从 1 编
     pub para: usize,
+    /// 这一段的稳定编号（和「读」的 `key` 一样）
+    pub key: String,
     /// 给人看的位置
     pub label: String,
     /// 段内第几个字到第几个字（Unicode 字符，从 0 起，不含后一个）
@@ -117,6 +119,7 @@ pub fn find(
         finder.scan(text, Source::Text, |r| WordLoc {
             container: p.container.clone(),
             para: p.para,
+            key: p.key.clone(),
             label: p.label.clone(),
             chars: [
                 text[..r.start].chars().count(),

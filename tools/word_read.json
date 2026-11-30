@@ -92,7 +92,7 @@
         "items": {
           "type": "object"
         },
-        "description": "这次读的正文段落：container（in：body、table、text_box）、para、label、style、heading、list、text、plain、fixed、keep、has、copy"
+        "description": "这次读的正文段落：container（in：body、table、text_box）、para、key（段落的稳定编号：别处改了不变，这一段的字改了就变）、label、style、heading、list、text、plain、fixed、keep、has、copy"
       },
       "notes": {
         "type": "array",

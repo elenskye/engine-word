@@ -3,7 +3,7 @@
 //!   cargo run --example make_samples --features samples [输出目录]
 //!
 //! 输出目录默认是本仓库的 `samples/out/`（不进 Git）。写出 `sample.docx`、`real-like.docx`、
-//! `thesis-like.docx` 和合成规范 `thesis-sample.spec.json`；同名文件直接覆盖。
+//! `thesis-like.docx`、`polish.docx`（润色样本）和合成规范 `thesis-sample.spec.json`；同名文件直接覆盖。
 
 use std::path::PathBuf;
 
@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .join("samples/out"),
     };
     std::fs::create_dir_all(&dir)?;
-    for (name, pkg) in samples::all() {
+    for (name, pkg) in samples::all().into_iter().chain(samples::more()) {
         let path = dir.join(format!("{name}.docx"));
         std::fs::write(&path, pkg.write()?)?;
         println!("{}", path.display());

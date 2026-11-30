@@ -217,7 +217,8 @@ Look  = 自带的「素净」| App 交的字体、颜色、纸色、标题对齐
 - **生成的样本**（`samples` feature，能提交）：
   - 搬 docx-engine 的 `fixture::build`：三级标题、目录域、脚注尾注、批注、修订、代码块、合并单元格表格、图片、公式、SEQ 题注、交叉引用、编号列表、横向分节、页眉页脚、内容控件，样式 ID 仿中文版 Word；
   - 搬 `build_real_like`、`build_thesis_like`；
-  - Pomelo 测试里拼的几种（简历、计划表、长文）也收进来。
+  - 润色样本 `build_polish`（v0.3）：Zotero 引文域、Pith 引文控件、超链接、交叉引用、题注、脚注尾注（脚注里也有引文）、三种页眉、跨三段的参考文献表域。
+- **旧代码的对照**（v0.3，`tests/fixtures/baseline/v0.3/`，`tools/old-baseline` 原样跑旧代码生成）：Pith 报告、Pomelo 回复（含 Pomelo `chat.rs` 里的简历、计划表、长文）、见字如面各几份生成，和 Pomelo 润色写回的 25 个用例。
 - **真实文件**（只在本机 `local/`，不进 Git）：
   - Pith `local/real-thesis/` 的副本（学校规范、两份真实论文和它们的计划）；
   - 站主另给的 Word 存过的文档。
