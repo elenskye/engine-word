@@ -9,7 +9,9 @@
 
 use crate::package::Package;
 
+mod neutral;
 mod polish;
+pub use neutral::{neutral_doc, neutral_look, neutral_media};
 pub use polish::build_polish;
 
 const W_NS_DECL: &str = concat!(

@@ -84,7 +84,7 @@ doc.read(&ReadOptions { from: 1, limit: 200, parts, view: View::Marked })?;   //
 doc.text()?;                                // 纯文字（知识库、规范文件用；已做）
 doc.find(&query, &Scope { parts, paras }, &cancel)?;                        // Found<WordLoc>（已做）
 
-create::docx(&neutral::Doc, &Look)?;        // Vec<u8>（v0.3）
+create::docx(&neutral::Doc, &create::Options { media, template })?;   // Created { bytes, 段数、页面…}（v0.3 Phase 2，已做）
 neutral::from_markdown(md, &sources);       // Markdown → 中性文档（v0.3）
 edit::apply(&doc, &[Edit])?;                // (Vec<u8>, EditReport)，写出前核对（v0.3）
 format::apply(&doc, &Spec, &Plan)?;         // (Vec<u8>, Report)，写出前核对（v0.4）
@@ -102,27 +102,28 @@ tools::toolkit()                            // engine_core::call::Toolkit<()>（
 
 ## 3. 中性文档模型（v0.3）
 
-三处生成合成一份 `neutral::Doc`，App 交内容和样子，引擎负责写成 Word 认的 .docx（真样式、真列表编号、真目录域）。
+三处生成合成一份 `neutral::Doc`，App 交内容和样子，引擎写成 Word 认的 .docx（真样式、真列表编号、真目录域）。Phase 2 定稿：类型在 `src/neutral.rs`，JSON 的完整写法在 `tools/schemas/neutral-doc.json`（`tests/create.rs` 核对两边对得上），写出在 `src/create.rs`。
 
 ```text
-Doc   { title, meta: { subtitle, byline, date, tags }, blocks: [Block], look: Look }
-Block = Heading { level, inlines }
-      | Para { inlines, style? }
-      | List { ordered, items: [{ level, mark?, done?, inlines }] }
-      | Quote { label?, tint?, inlines }
-      | Code { lines }
-      | Table { head?, rows: [[cell inlines]] }
-      | Picture { image, width_pt, height_pt, caption? }
-      | Note { inlines }                 // 脚注式的小字
-      | Rule | Toc | PageBreak
-Inline = Text { t, bold, italic, underline, strike, code, sup, sub, highlight?, color? }
-       | Link { inlines, url } | Ref { text, bookmark } | Bookmark { name } | Footnote { inlines }
-       | Picture { image, width_pt, height_pt }
-Look  = 自带的「素净」| App 交的字体、颜色、纸色、标题对齐 | App 给的模板 .docx（取它的样式）
-        + 纸张、页边距、页眉文字、页码、要不要目录
+Doc    { title, meta: { subtitle, byline, date, tags, author }, blocks: [Block], look: Look }
+Block  = heading { level 1–6, inlines, bookmark? } | para { inlines, align?, bookmark? }
+       | list { ordered, start?, items: [{ level 0–8, inlines, ordered?, done? }] }
+       | quote { inlines, label?, tint? } | code { lines, lang? }
+       | table { head?, rows: [{ cells: [inlines], bookmark? }] }
+       | picture { src, width_pt, height_pt, caption?, alt? } | note { inlines }
+       | rule | toc { title? } | page_break
+Inline = text { text, bold, italic, underline, strike, code, sup, sub, highlight?, color? }
+       | link { url, inlines } | ref { to, inlines } | bookmark { name } | footnote { inlines }
+       | picture { src, width_pt, height_pt }
+Look   = fonts、colors、size_pt、line、title_align、page（纸张、横向、页边距）、header、header_on_first_page、page_numbers、toc
 ```
 
-- **样子**（站主 2026-11-30 定，`decisions/0006`）：引擎只自带「素净」（正文宋体 / Times New Roman，标题黑体 / Arial，Pith 报告现在的样子）。Pomelo 的「柚儿园」「印刷」由 Pomelo 交字体和颜色（见字如面现在的 `Theme` 那些：墨色、浅色、链接、笔色、线色、纸色、代码底、高亮和色块）。模板 .docx：用它的样式、编号、主题、页面和页眉页脚，按 Word 内置的样式名（标题 1、正文、列表、引用、题注、目录）对上，模板里没有的用素净补。
+- **JSON**：块和行内都是带 `type` 的对象（`snake_case`），不认识的字段报错；图片只写 `src`，字节由 App 在 `create::Options::media` 里交（PNG、JPEG、GIF，按字节认；HEIC、WebP 这类先由 App 转）。工具清单的参数格式（engine-core）写不了带标签的联合，`word_create` 的 `doc` 参数指向这份 Schema。
+- **样子**（站主 2026-11-30 定，`decisions/0006`）：引擎只自带「素净」（正文宋体 / Times New Roman，标题黑体 / Arial，代码 Courier New，五号字、1.25 倍行距，A4、上下 2.54 左右 2.2 厘米）。Pomelo 的「柚儿园」「印刷」由 Pomelo 交 `Look` 的字体和颜色（见字如面现在的 `Theme`：墨色、浅色、链接、笔色、线色、纸色、代码底、高亮和底色的名字）。
+- **模板**（`create::Options::template`）：用模板的样式、编号、主题、字体表、最后一节的页面（纸张、边距、分栏、页码格式、首页不同）、页眉页脚（连同它们的关系和图），和 settings 里的制表位、奇偶页不同、字距、compat。样式按 Word 内置的样式名对上（「heading 1」「Title」「List Paragraph」「caption」「toc 1」……，不分大小写），模板里没有的用素净的定义补上（ID 撞了加 `EW` 前缀，basedOn 指模板的正文样式）。编号接在模板的后面（abstractNumId、numId 都从模板最大的往后数）。用模板时 `Look` 的字体、颜色、页面、页眉页码不用；模板的正文内容不要（填模板是另一件事，接 Pomelo 时定）。
+- **写出前核对**：每个 XML 部件解析一遍；用引擎自己的「读」读回来，每段的纯文字、标题级别、是不是列表、哪种列表，脚注的字，表格个数，都和写的时候记下的一样才交出文件，不然报 `verify_failed`。
+- **Word 认不认**：`tests/word_app.rs`（`#[ignore]`，Mac）借本机的 Word 打开生成的文件、导出 PDF；弹「修复」就导不出来。Word 的沙盒对每个文件路径要授权一次（站主点），文件夹固定在 `local/word-check/`，同一个路径以后不用再点。
+- 写法上的取舍见 `decisions/0007`。
 
 | 来源 | 换法 |
 | --- | --- |
@@ -217,6 +218,7 @@ Look  = 自带的「素净」| App 交的字体、颜色、纸色、标题对齐
 - **生成的样本**（`samples` feature，能提交）：
   - 搬 docx-engine 的 `fixture::build`：三级标题、目录域、脚注尾注、批注、修订、代码块、合并单元格表格、图片、公式、SEQ 题注、交叉引用、编号列表、横向分节、页眉页脚、内容控件，样式 ID 仿中文版 Word；
   - 搬 `build_real_like`、`build_thesis_like`；
+  - 生成用的中性文档 `neutral_doc`、App 的样子 `neutral_look`、图 `neutral_media`（PNG 和 `samples/media/` 下 sips 转的 JPEG、GIF，v0.3）。
   - 润色样本 `build_polish`（v0.3）：Zotero 引文域、Pith 引文控件、超链接、交叉引用、题注、脚注尾注（脚注里也有引文）、三种页眉、跨三段的参考文献表域。
 - **旧代码的对照**（v0.3，`tests/fixtures/baseline/v0.3/`，`tools/old-baseline` 原样跑旧代码生成）：Pith 报告、Pomelo 回复（含 Pomelo `chat.rs` 里的简历、计划表、长文）、见字如面各几份生成，和 Pomelo 润色写回的 25 个用例。
 - **真实文件**（只在本机 `local/`，不进 Git）：

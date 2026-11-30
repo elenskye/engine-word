@@ -48,7 +48,9 @@ fn files(dir: &Path, skip: &Path, out: &mut Vec<PathBuf>) {
     entries.sort();
     for p in entries {
         let name = p.file_name().unwrap().to_string_lossy().to_string();
-        if p == skip || name.starts_with('.') || name.starts_with("~$") {
+        // 引擎自己生成的（Word 核对、各版本的中间产物、临时的）不是真实副本
+        let generated = p.is_dir() && matches!(name.as_str(), "word-check" | "runs" | "tmp");
+        if p == skip || generated || name.starts_with('.') || name.starts_with("~$") {
             continue;
         }
         // 文件夹式的 Pages 包算一份文件

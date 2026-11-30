@@ -69,6 +69,10 @@ pub enum Error {
     Timeout(&'static str),
     /// 段落编号超出、范围写法不对；内容是一句中文说明（「没有第 900 段：正文一共 655 段」）
     BadRange(String),
+    /// 中性文档或 Markdown 不合格（v0.3）：引用的图片没给、图片格式认不出、标题级别不对……；内容是一句中文说明
+    BadDoc(String),
+    /// 写出的文件独立核对不过，没有交出文件（v0.3）；内容是哪里不对，只进日志
+    VerifyFailed(String),
     /// App 取消了
     Cancelled,
     /// 引擎自己的错（写内存里的压缩包失败之类），不该出现
@@ -89,6 +93,8 @@ impl Error {
             Error::AutomationDenied(_) => "automation_denied",
             Error::Timeout(_) => "timeout",
             Error::BadRange(_) => "bad_range",
+            Error::BadDoc(_) => "bad_doc",
+            Error::VerifyFailed(_) => "verify_failed",
             Error::Cancelled => "cancelled",
             Error::Internal(_) => "internal",
         }
@@ -115,6 +121,10 @@ impl Error {
                 "请用户看一眼那个 App 是不是弹了对话框（比如要密码），关掉后再试。"
             }
             Error::BadRange(_) => "先用 word_outline 看一共几段，再改 from 或 paras。",
+            Error::BadDoc(_) => "照说明改文档内容（Markdown 或中性文档）再试。",
+            Error::VerifyFailed(_) => {
+                "告诉用户引擎没能写出核对得过的文件，这次没有交出文件；可以换个写法再试。"
+            }
             Error::Cancelled => "用户取消了，不用重试。",
             Error::Internal(_) => "告诉用户引擎出了错，可以再试一次。",
         }
@@ -125,6 +135,7 @@ impl Error {
         matches!(
             self,
             Error::BadRange(_)
+                | Error::BadDoc(_)
                 | Error::AutomationDenied(_)
                 | Error::Timeout(_)
                 | Error::Internal(_)
@@ -134,9 +145,10 @@ impl Error {
     /// 解析器或系统的原话（`Damaged`、`File`、`Internal` 有），写日志用，不给用户看
     pub fn detail(&self) -> Option<&str> {
         match self {
-            Error::Damaged { detail, .. } | Error::Internal(detail) | Error::File(detail) => {
-                Some(detail)
-            }
+            Error::Damaged { detail, .. }
+            | Error::Internal(detail)
+            | Error::File(detail)
+            | Error::VerifyFailed(detail) => Some(detail),
             _ => None,
         }
     }
@@ -185,6 +197,8 @@ impl fmt::Display for Error {
             ),
             Error::Timeout(what) => write!(f, "{what}没在时限内做完"),
             Error::BadRange(what) => f.write_str(what),
+            Error::BadDoc(why) => write!(f, "文档内容不对：{why}"),
+            Error::VerifyFailed(_) => f.write_str("写出的文件核对不过，没有交出文件"),
             Error::Cancelled => f.write_str("取消了"),
             Error::Internal(_) => f.write_str("引擎内部出错"),
         }
