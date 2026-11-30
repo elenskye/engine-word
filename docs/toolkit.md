@@ -74,7 +74,7 @@ cargo run --bin engine-word -- call word_find '{"file":"论文.docx","query":"�
 
 | App | 接哪些 | 换掉的 |
 | --- | --- | --- |
-| Pith（v0.5） | 排版 Agent：`word_outline`、`word_find`，以后 `word_check`、`word_format`；读正文：`Document::text`；引文：`package`、`xml` | docx-engine 的通用部分、`research/docx.rs` |
+| Pith（v0.6） | 排版 Agent：`word_outline`、`word_find`，以后 `word_check`、`word_format`；读正文：`Document::text`；引文：`package`、`xml` | docx-engine 的通用部分、`research/docx.rs` |
 | Pomelo（v0.7） | 柚子：`word_read`、`word_find`，以后 `word_edit`、`word_create`；知识库：`legacy::text`（.docx、.doc、Pages 一个入口） | `youzi/word.rs` 的读、`office.rs` 读 .doc |
 | Peck | 先不接（后期） | — |
 

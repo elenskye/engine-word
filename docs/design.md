@@ -32,15 +32,15 @@
 | `word_outline` | v0.2（已做） | 结构摘要：标题树、分节、表格、图片和公式的个数、样式用量 | `file`、`depth`（默认 3） | 摘要文字 + 结构数据 | 只读 |
 | `word_find` | v0.2（已做） | 找一个词或一句话 | `file`、`query`、`parts`、`paras`（段落范围）、`max_hits`、`context` | 每处：段落编号、所在容器、段内位置、前后文 | 只读 |
 | `word_create` | v0.3 | 中性文档或 Markdown → 新的 .docx | `doc`（§3 的 JSON）或 `markdown`、`look`（样子：自带的几种，或 App 给的模板） | 新文件的字节 + 段数、页面设置 | 新字节 |
-| `word_edit` | v0.3 | 润色写回：给几段的新文字，只改不同的字 | `file`、`edits`（每项：`para`、`starts_with`、`text`；空文字 = 删段，空行 = 在后面加段） | 新文件的字节 + 改了哪几段、核对结果 | 新字节 |
+| `word_edit` | v0.3 | 润色写回：给几段的新文字，只改不同的字；正文、表格格子、脚注尾注、页眉页脚都能改，带引文的段改引文以外的字 | `file`、`edits`（每项：`in`（默认正文；`footnote`、`endnote`、`header`、`footer`）、`para`、`starts_with`、`text`；空文字 = 删段，空行 = 在后面加段） | 新文件的字节 + 改了哪几段、拒绝了哪几处和原因、核对结果 | 新字节 |
 | `word_check` | v0.4 | 只检查不改：字数（Word 的算法）、关键词、参考文献条数和外文占比、图表是否按章编号 | `file`、`items` | 每项的结果，找不到就说找不到 | 只读 |
 | `word_style` | v0.4 | 改样式和页面：某个样式的字体、字号、行距、缩进；页边距、纸张、方向 | `file`、`styles`、`page` | 新文件的字节 + 改了什么 | 新字节 |
 | `word_format` | v0.4 | 按规范排版（含结构类：分区、页眉页码、奇数页起、三线表、脚注编号） | `file`、`spec`、`plan` | 新文件的字节 + 中文报告（改了什么、没处理什么、核对结果）；核对不过不交文件 | 新字节 |
-| `word_comment` | v0.6 | 列出批注（批在哪一段哪几个字）；在某段某几个字上加批注 | `file`、`add`（`para`、`starts_with`、`range`、`text`、`author`） | 批注列表，或新文件的字节 | 只读 / 新字节 |
-| `word_table` | v0.6 | 表格增删行列 | `file`、`table`、`insert_rows`、`delete_rows`、`insert_cols`、`delete_cols` | 新文件的字节 | 新字节 |
-| `word_image` | v0.6 | 替换、插入图片 | `file`、`replace`（第几张）或 `insert`（段落编号、位置）、`image`（文件）、`width_cm` | 新文件的字节 | 新字节 |
-| `word_math` | v0.6 | 把 Word 公式（OMML）读成 LaTeX | `file`、`paras` | 每个公式：段落编号、LaTeX、读不准的标出来 | 只读 |
-| `word_pages` | v0.6 | 页图：借 Word 导出 PDF，再交 engine-pdf 画；没装 Office 退回第一页缩略图 | `file`、`pages`、`max_side` | 每页一张图（附件）+ 页数；退回缩略图时说明 | 只读（Mac） |
+| `word_comment` | v0.5 | 列出批注（批在哪一段哪几个字）；在某段某几个字上加批注 | `file`、`add`（`para`、`starts_with`、`range`、`text`、`author`） | 批注列表，或新文件的字节 | 只读 / 新字节 |
+| `word_table` | v0.5 | 表格增删行列 | `file`、`table`、`insert_rows`、`delete_rows`、`insert_cols`、`delete_cols` | 新文件的字节 | 新字节 |
+| `word_image` | v0.5 | 替换、插入图片 | `file`、`replace`（第几张）或 `insert`（段落编号、位置）、`image`（文件）、`width_cm` | 新文件的字节 | 新字节 |
+| `word_math` | v0.5 | 把 Word 公式（OMML）读成 LaTeX | `file`、`paras` | 每个公式：段落编号、LaTeX、读不准的标出来 | 只读 |
+| `word_pages` | v0.5 | 页图：借 Word 导出 PDF，再交 engine-pdf 画；没装 Office 退回第一页缩略图 | `file`、`pages`、`max_side` | 每页一张图（附件）+ 页数；退回缩略图时说明 | 只读（Mac） |
 
 错误种类（除 engine-core 的通用种类外）：
 
@@ -92,7 +92,7 @@ verify::compare(&before, &after, &Allowed)?;                                // V
 
 legacy::open(&bytes, &cancel)?;             // Opened：.docx、Pages 成 Document，.doc、.rtf、.odt 成文字（已做）
 legacy::text(&bytes, &cancel)?;             // .doc、.rtf、.odt、Pages 只读文字（macOS；已做）
-pages::render(path, &pages, max_side)?;     // 页图（macOS，v0.6）
+pages::render(path, &pages, max_side)?;     // 页图（macOS，v0.5）
 
 tools::toolkit()                            // engine_core::call::Toolkit<()>（已做）
 ```
@@ -118,9 +118,11 @@ Block = Heading { level, inlines }
 Inline = Text { t, bold, italic, underline, strike, code, sup, sub, highlight?, color? }
        | Link { inlines, url } | Ref { text, bookmark } | Bookmark { name } | Footnote { inlines }
        | Picture { image, width_pt, height_pt }
-Look  = 自带的几种（素净；Pomelo 的「柚儿园」「印刷」由 App 交颜色和字体）| App 给的模板 .docx（取它的样式）
+Look  = 自带的「素净」| App 交的字体、颜色、纸色、标题对齐 | App 给的模板 .docx（取它的样式）
         + 纸张、页边距、页眉文字、页码、要不要目录
 ```
+
+- **样子**（站主 2026-11-30 定，`decisions/0006`）：引擎只自带「素净」（正文宋体 / Times New Roman，标题黑体 / Arial，Pith 报告现在的样子）。Pomelo 的「柚儿园」「印刷」由 Pomelo 交字体和颜色（见字如面现在的 `Theme` 那些：墨色、浅色、链接、笔色、线色、纸色、代码底、高亮和色块）。模板 .docx：用它的样式、编号、主题、页面和页眉页脚，按 Word 内置的样式名（标题 1、正文、列表、引用、题注、目录）对上，模板里没有的用素净补。
 
 | 来源 | 换法 |
 | --- | --- |
@@ -143,6 +145,7 @@ Look  = 自带的几种（素净；Pomelo 的「柚儿园」「印刷」由 App 
   - 最后一行说还有什么没列（脚注几条、页眉页脚几个、批注几条）、从第几段接着读。
   - 分页（Phase 5）：到 `limit` 段或 `max_chars` 字就停，不拆段；停在表格中间时读完表格，剩下的太长就停在一行末尾。脚注、尾注、批注只列这次读到的正文里引用的（没引用的在从第 1 段读的那次），页眉页脚在从第 1 段读的那次列（`decisions/0004`）。
 - 脚注、尾注、页眉页脚、批注各自编号，读的时候单独列，位置写成「脚注 3」「第 2 节页眉」「批注 5」。
+- **每段的稳定编号 `key`**（v0.3，站主 2026-11-30 定，`decisions/0006`）：engine-core `stable_id::assign` 按「读」出的这一段的纯文字算，8 个字母数字；正文（含表格里的）在一份文件里不重，脚注、尾注、页眉页脚、批注各算各的。文件别处改了，这一段的编号不变；这一段的字改了，编号就变，App 按内容再找。只放在结构化数据里（`word_read` 每段、`word_find` 每处），不进给模型的文字。接 Pith 时知识库直接用，和 engine-txt、engine-web 的一样。
 - `WordLoc { container, para, label, chars }`（Phase 5 定）：
   - `container`：`Body`、`Table { table, row, col }`、`TextBox`、`Footnote { id }`、`Endnote { id }`、`Header { section, kind }`、`Footer { section, kind }`、`Comment { id }`（JSON 里展开：`"in": "table", "table": 2, …`）；
   - `para`：段落编号（正文用全文的，脚注、页眉、批注里的从 1 编）；
@@ -166,6 +169,12 @@ Look  = 自带的几种（素净；Pomelo 的「柚儿园」「印刷」由 App 
 - 表格保持行列，只改格子里的字。
 - 文件里别的东西（表格结构、图片、批注、样式）逐字节不变。
 
+能改的地方和引文（站主 2026-11-30 定，`decisions/0006`）：
+
+- **正文、表格格子、脚注尾注、页眉页脚**都能改。改动写明在哪：`in` 是 `body`（默认）、`footnote`、`endnote`、`header`、`footer`，和 `WordLoc` 的容器一样；段落编号在各自里面从 1 起（和「读」的编号一样）。批注在 v0.5。
+- **带引文的段，引文外的字能改**：Zotero 引文域（`ADDIN ZOTERO_ITEM` 的域代码和显示的结果）、Pith 的引文内容控件按原字节不动；字差碰到引文里面的那一处就拒绝这一处（`not_editable`，「改到了引文」），这一段别的改动照做。新文字里引文那几个字要原样留着，删了也算碰到。
+- 参考文献表、目录、页码这类整段由 Word 或 Zotero 刷新的段照旧不能改；别的域（超链接、交叉引用、题注编号、日期）同引文：域外的字能改、域内不动。
+
 **只直接改**：不写成 Word 修订，也不给前后对比，站主在 Word 里自己看。写出前用 `verify` 核对：
 
 - 只有点名的段落文字变了；
@@ -185,7 +194,7 @@ Look  = 自带的几种（素净；Pomelo 的「柚儿园」「印刷」由 App 
 | `main.rs`（命令行） | 不搬，换成引擎的命令行（`apply`、`verify` 变成 `word_format` 和核对） |
 | `cite/`、`vba`、`template` | 留在 Pith |
 
-- Pith 接入后（v0.5），`docx-engine` 只剩引文、宏、模板。
+- Pith 接入后（v0.6），`docx-engine` 只剩引文、宏、模板。
 - 它和 Pith 的排版 Agent、报告导出、正文读取都改成依赖 engine-word（git tag）。
 - 引文读写内容控件和数据部件，用引擎公开的 `package`、`xml`。
 - 规范（`Spec`）和计划（`Plan`）的 JSON 格式照搬，字段不改，Pith 存下的规范和计划照样能用。
@@ -198,7 +207,7 @@ Look  = 自带的几种（素净；Pomelo 的「柚儿园」「印刷」由 App 
 | v0.2 | Pith `xml`、`package`、`outline`、`verify`、`fixture` | 搬之前用 docx-engine 对样本和真实副本跑一遍：读进来直接写回的字节、`outline` 的 JSON、`doc_text`、`verify` 的结果，存成对照；搬完必须逐字节、逐字段一样 |
 | v0.3 | Pomelo `read_docx`、`edit_docx`、`check`、`markdown_to_docx`；Pith `research/docx.rs`；Pomelo `articles/docx.rs` | Pomelo 的测试用例搬过来：改写结果和原来逐字节一样（编号按 §4 换算）；生成的 .docx 用 `doc_text` 读回，内容和原来一样，样子在 Word 里看 |
 | v0.4 | Pith `format`、`structure`、`verify_structure`、`plan`、`spec`、`checks`、`report` | docx-engine 的 `tests/`（format、structure、w5_layout、plan、outline）搬过来照样过；真实论文副本排一遍，输出和 docx-engine 逐字节一样 |
-| v0.5 接 Pith | 换依赖 | Pith 的排版 Agent 在真实论文上排出的文件和换之前逐字节一样；Word 插件、引文照常；Pith `CLAUDE.md` 规则 4 改成「润色直接改、不给前后对比」 |
+| v0.6 接 Pith | 换依赖 | Pith 的排版 Agent 在真实论文上排出的文件和换之前逐字节一样；Word 插件、引文照常；Pith `CLAUDE.md` 规则 4 改成「润色直接改、不给前后对比」 |
 | v0.7 接 Pomelo | 换 `word.rs`、`articles/docx.rs`、`office.rs` 的 .doc | 柚子读、改、生成照常；见字如面导出在 Word 里看起来和以前一样；Seeker 的简历模板填空能用 `word_edit` 表达就换，不能就留在 Pomelo（接入时定） |
 
 **回退**：引擎有问题，App 把 tag 改回上一版。接入本身有问题，装回 App 的上一版，或 `git revert` 接入那几笔。不在 App 里留新旧两套。
@@ -225,7 +234,5 @@ Look  = 自带的几种（素净；Pomelo 的「柚儿园」「印刷」由 App 
 ## 10. 还没定的
 
 - §4 的编号用 Pith 的段落编号（表格里的也编），Pomelo 接入时跟着改。这是 Claude 定的，审稿时再看一眼。
-- 带域的段落（真实终稿 655 段里：参考文献表 62 段、引文 30 段、目录 29 段）这一版标「不能改」，照 Pomelo、原因写出是哪种域；v0.3 做润色时看引文所在的段要不要改成域外的字能改（`decisions/0001` 的润色范围）。参考文献表、目录的段由 Zotero、Word 刷新，不该改。
-- 页图要不要直接依赖 engine-pdf（feature `pages`），还是只交回 PDF 字节、由 App 交给 engine-pdf（v0.6 定；倾向前者，App 少接一次线）。
-- 中性文档的 `Look` 自带几种、字体怎么挑（v0.3）。
+- 页图要不要直接依赖 engine-pdf（feature `pages`），还是只交回 PDF 字节、由 App 交给 engine-pdf（v0.5 定；倾向前者，App 少接一次线）。
 - Seeker 的简历模板填空归谁（v0.7）。

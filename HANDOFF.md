@@ -1,6 +1,8 @@
 # HANDOFF
 
-更新：2026-11-28 · v0.2.0 Phase 5、6，已发版（tag `v0.2.0`）· 本机 Claude（站主说 Phase 1–6 直接由 Claude 做，不经 Codex）
+更新：2026-11-30 · v0.3.0 的 Phase 表拟好，等站主看 · 本机 Claude（从 Pith 的会话来，Pith `CLAUDE.md` 规则 10）
+
+> 2026-11-30：先做完引擎、再接 App（`decisions/0005`，总仓库 `0016`）：版本表改成 v0.3 生成与润色 → v0.4 排版与样式 → v0.5 批注、表格、图片、公式、页图 → v0.6 接 Pith → v0.7 接 Pomelo → v1.0。v0.3 的范围见 `decisions/0006`。
 
 > 准则（2026-11-29）：不再用云端开发，GUIDE 去掉了云端 Claude 那一方（总仓库 `docs/decisions/0014`），`CLAUDE.md`「二」「四」照新的重新生成。
 
@@ -8,7 +10,7 @@
 
 ## 现在在哪
 
-**v0.2.0「底子与读」发了**：tag `v0.2.0`，等站主 push。App 可以钉它（`docs/toolkit.md` 是接线说明）。下一版 v0.3.0「生成与润色」，开工前要细化 Phase 表、站主看过。
+**v0.2.0「底子与读」发了**：tag `v0.2.0`，等站主 push。**v0.3.0「生成与润色」的 Phase 表拟好了**（`ROADMAP.md`，6 期），站主看过、说「进入下一期」开 Phase 1；本机 Claude 直接写，每期做完就停。下面是 v0.2.0 做完时的记录。
 
 | Phase | commit | 一句话 |
 | --- | --- | --- |
@@ -77,30 +79,29 @@
 
 ## 未完成与已知问题
 
-- **带引文域的段落标「不能改」**（终稿里 30 段），照 Pomelo。v0.3 做润色时要定：引文域外面的字能不能改。参考文献表、目录的段该一直不能改。写在设计稿 §10。
+- **带引文域的段落标「不能改」**（终稿里 30 段）：站主定 v0.3 放开引文外的字（`decisions/0006`），Phase 5 做。
 - Pages：
   - 导出时会短暂开一个 Pages 窗口。
   - 第一次控制 Pages 时，系统弹权限框；接进 App 后这个框归 App 的进程。
   - Pages 弹出的对话框（文稿要密码、读不了）没人关时，之后每次导出都会等到 120 秒超时，关掉就好。这轮试的时候碰到过一次，见 `decisions/0003`。
-- `Document::view` 只给读用；v0.3 写文件时要按真实的部件名改。
+- `Document::view` 只给读用；v0.3 Phase 4 写文件时按真实的部件名改。
 - `outline` 的标题树只认正文里的标题，表格、文本框里的不算。
 
 ## 等你
 
-1. **push**（在 `engine-word/` 里）：`main` 和 tag `v0.2.0`。
+0. **看 v0.3.0 的 Phase 表**（`ROADMAP.md`「v0.3.0 生成与润色」），没问题就说「进入下一期」。
+1. **push**（在 `engine-word/` 里）：tag `v0.2.0` 已经在 GitHub 上，`main` 还差改准则和这次计划的提交。
 
    ```bash
-   git push origin main --tags
+   git push origin main
    ```
-
-   engine-core 的 `v0.4.1` 已经在 GitHub 上，不用先推别的。
 2. （可选）验收清单里 v0.2.0 那条：在 Word 里打开生成的样本，看会不会弹「修复」；读一份真实论文，看编号和「不能改」标得对不对（`ROADMAP.md`「用户验收清单」）。
 3. （可选）有自己的 Pages 文稿、Word 存过的文档想拿来核对，就复制几份到 `local/pages/`、`local/docs/`。
 
 ## 下一轮
 
-v0.3.0「生成与润色」：先在 `ROADMAP.md` 细化 Phase 表，站主看过再做。要先定的：
+站主看 `ROADMAP.md`「v0.3.0 生成与润色」的 Phase 表，说「进入下一期」后开 Phase 1（对照和稳定编号）：
 
-- 中性文档的 `Look` 自带几种；
-- 引文所在的段能不能改（上面第一条）；
-- 润色从 Pomelo 的字差映射搬到 `XmlDoc` 上。
+- 先跑 `./scripts/clean.sh --start --yes`，`git status` 干净再动；
+- 改钉 engine-core `v0.5.0`（已推），`word_read`、`word_find` 加 `key`；
+- 旧代码原样复制进 `tools/` 的对照程序：Pith `research/docx.rs`（和 `render::Doc`）、Pomelo `markdown_to_docx`、`articles/docx.rs`、`edit_docx` / `check`；Pith、Pomelo 仓库只读。
