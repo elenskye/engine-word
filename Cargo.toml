@@ -15,6 +15,7 @@ samples = []
 
 [dependencies]
 engine-core = { git = "https://github.com/elenskye/engine-core", tag = "v0.5.0" }
+pulldown-cmark = { version = "^0.13.6", default-features = false }
 quick-xml = "^0.42.0"
 regex = "^1.13.1"
 roxmltree = "^0.21.2"

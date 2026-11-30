@@ -11,6 +11,7 @@
 | `sha2` | ^0.11.1 | MIT OR Apache-2.0 | 核对时比部件的摘要 | [crate](https://crates.io/crates/sha2) |
 | `serde` | ^1.0.229 | MIT OR Apache-2.0 | 结构摘要、读的结果、计划 | [crate](https://crates.io/crates/serde) |
 | `regex` | ^1.13.1 | MIT OR Apache-2.0 | 排版计划里按文字识别段落（`plan`，Phase 3 跟着 `outline::preview` 先搬了） | [crate](https://crates.io/crates/regex) |
+| `pulldown-cmark` | ^0.13.6（不开默认 feature；和 engine-txt 同一个） | MIT | `neutral::from_markdown`：Markdown → 中性文档（v0.3） | [crate](https://crates.io/crates/pulldown-cmark) |
 | `engine-core` | tag `v0.5.0`（git 依赖） | UNLICENSED | 工具清单、调用、命令行、find、取消（`Cancel`）、段落的稳定编号（`stable_id`，v0.3 起） | [repo](https://github.com/elenskye/engine-core) |
 
 `tools/pith-baseline`、`tools/old-baseline`（生成对照的一次性工具，不进本引擎的构建）另外依赖本机的 Pith docx-engine、research-engine（路径依赖，只读）；`old-baseline` 里原样复制了 Pith、Pomelo 的几份旧代码（见它的 `Cargo.toml`），还用 `quick-xml`、`zip`、`serde`，版本同上。

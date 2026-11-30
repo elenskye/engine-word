@@ -32,13 +32,16 @@ fn manifest_passes_the_self_check_and_every_example_runs() {
     samples();
     let toolkit = engine_word::tools::toolkit();
     let names: Vec<&str> = toolkit.manifest().iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, vec!["word_read", "word_outline", "word_find"]);
+    assert_eq!(
+        names,
+        vec!["word_read", "word_outline", "word_find", "word_create"]
+    );
     let host = LocalHost { yes: false };
     let cancel = Cancel::new();
     toolkit.check_examples(&host.ctx(&cancel)).unwrap();
     // 导出成模型的工具格式
     let tools = engine_core::overrides::to_anthropic(toolkit.manifest());
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), 4);
 }
 
 #[test]
@@ -201,7 +204,7 @@ fn command_line_lists_describes_and_calls() {
     let (code, out) = run(&["tools"]);
     assert_eq!(code, Some(0));
     let list: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(list.as_array().unwrap().len(), 3);
+    assert_eq!(list.as_array().unwrap().len(), 4);
     let (code, out) = run(&["describe", "word_find"]);
     assert_eq!(code, Some(0));
     assert!(out.contains("\"name\": \"word_find\"") || out.contains("\"name\":\"word_find\""));
@@ -217,4 +220,72 @@ fn command_line_lists_describes_and_calls() {
     assert_eq!(code, Some(1));
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["error"]["kind"], "not_docx");
+}
+
+#[test]
+fn create_hands_back_a_file_that_reads_back() {
+    let out = call(
+        "word_create",
+        json!({ "markdown": "# 周报\n\n本周做完了**知识库**。[^1]\n\n[^1]: 见看板。", "title": "第 47 周" }),
+    )
+    .unwrap();
+    assert_eq!(out.data["name"], "第 47 周.docx");
+    assert_eq!(out.attachments.len(), 1);
+    let bytes = match &out.attachments[0].content {
+        engine_core::call::AttachmentContent::Bytes(b) => b.clone(),
+        _ => panic!("附件应是字节"),
+    };
+    assert_eq!(out.data["bytes"], bytes.len());
+    let doc = engine_word::Document::open(&bytes).unwrap();
+    assert_eq!(doc.text().unwrap(), "第 47 周\n周报\n本周做完了知识库。\n");
+    assert_eq!(out.data["footnotes"], 1);
+}
+
+#[test]
+fn create_reports_what_is_wrong() {
+    let err = |args: Value| call("word_create", args).unwrap_err();
+    let e = err(json!({ "markdown": "a", "doc": { "blocks": [] } }));
+    assert_eq!((e.kind.as_str(), e.retry), ("bad_doc", true));
+    assert!(e.message.contains("只给一样"), "{}", e.message);
+    assert_eq!(err(json!({})).kind, "bad_doc");
+    let e = err(json!({ "doc": { "blocks": [{ "type": "para", "text": "x" }] } }));
+    assert!(e.message.contains("doc 的写法不对"), "{}", e.message);
+    let e = err(json!({ "markdown": "a", "look": { "size_pt": 100 } }));
+    assert!(e.message.contains("字号"), "{}", e.message);
+    let e = err(json!({ "markdown": "a", "template": "samples/media/sample.jpg" }));
+    assert_eq!(e.kind, "bad_doc", "{}", e.message);
+    let e = err(json!({ "markdown": "a", "template": "没有这个.docx" }));
+    assert_eq!(e.kind, "file");
+}
+
+#[test]
+fn command_line_writes_the_new_file_with_out() {
+    samples();
+    let bin = env!("CARGO_BIN_EXE_engine-word");
+    let dir = std::env::temp_dir().join(format!("engine-word-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let out = Command::new(bin)
+        .args([
+            "call",
+            "word_create",
+            r##"{"markdown":"# 你好\n\n正文","name":"问候"}"##,
+            "--out",
+        ])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        v["attachments"][0]["path"],
+        dir.join("问候.docx").to_string_lossy().as_ref()
+    );
+    let bytes = std::fs::read(dir.join("问候.docx")).unwrap();
+    assert!(engine_word::Document::open(&bytes).is_ok());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

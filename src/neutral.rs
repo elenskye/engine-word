@@ -4,6 +4,8 @@
 //! （`{"type": "para", "inlines": [{"type": "text", "text": "…", "bold": true}]}`），完整的写法见
 //! `tools/schemas/neutral-doc.json`。图片只写 `src`（一个名字），字节由 App 另交（`create::Options::media`）。
 //!
+//! Markdown 用 [`from_markdown`] 换成中性文档（pulldown-cmark；和 Pomelo 的差别见 `tests/fixtures/baseline/v0.3/DIFF.md`）。
+//!
 //! 样子（[`Look`]）：引擎自带「素净」（正文宋体 / Times New Roman，标题黑体 / Arial）；App 可以改字体、颜色、
 //! 纸色、页面、页眉页码、目录；也可以交一份 .docx 当模板（`create::Options::template`），用它的样式和页面
 //! （站主 2026-11-30 定，`decisions/0006`）。
@@ -11,6 +13,10 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+
+mod markdown;
+
+pub use markdown::from_markdown;
 
 fn is_false(b: &bool) -> bool {
     !*b

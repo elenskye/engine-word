@@ -76,6 +76,7 @@
 - `find::{find, paras, Scope, WordLoc}`，`Document::find(&query, &scope, &cancel)`（Phase 5，§4）。
 - `Error` 加了 `BadRange`、`Cancelled` 和 `hint()`、`retry()`；`Format` 能序列化（`docx`、`pages`……）、有 `label()`。
 - `tools::{toolkit, manifest, call}`，命令行 `src/bin/engine-word.rs`（Phase 5）。
+- v0.3 Phase 3：`neutral::from_markdown(md, &sources) -> Doc`（pulldown-cmark）；工具 `word_create`（新文件作 engine-core 的附件交回，命令行 `--out` 写出）。
 
 ```rust
 let doc = Document::open(&bytes)?;          // NotDocx / Damaged / Locked 分开报（已做）
@@ -85,7 +86,7 @@ doc.text()?;                                // 纯文字（知识库、规范文
 doc.find(&query, &Scope { parts, paras }, &cancel)?;                        // Found<WordLoc>（已做）
 
 create::docx(&neutral::Doc, &create::Options { media, template })?;   // Created { bytes, 段数、页面…}（v0.3 Phase 2，已做）
-neutral::from_markdown(md, &sources);       // Markdown → 中性文档（v0.3）
+neutral::from_markdown(md, &sources);       // Markdown → 中性文档（v0.3 Phase 3，已做）
 edit::apply(&doc, &[Edit])?;                // (Vec<u8>, EditReport)，写出前核对（v0.3）
 format::apply(&doc, &Spec, &Plan)?;         // (Vec<u8>, Report)，写出前核对（v0.4）
 verify::compare(&before, &after, &Allowed)?;                                // Vec<Problem>
@@ -127,11 +128,15 @@ Look   = fonts、colors、size_pt、line、title_align、page（纸张、横向�
 
 | 来源 | 换法 |
 | --- | --- |
-| Pith `research-engine::render::Doc`（标题、副标题、短答、各节；`Text`、`Strong`、`Ref`、`Link`、`Flag`、`Tag`；段落、两种列表、表格、引文、小标题） | 节标题 → `Heading`；`Ref` → `Ref` + 目标处的 `Bookmark`（结论里的数字点回事实表）；`Flag` → 醒目的 `Text` 加说明；`Tag` → 小字 |
-| Pomelo 回复的 Markdown + 出处 | `neutral::from_markdown`（照 `markdown_to_docx` 的解析：标题、列表两层、表格、引用、代码、行内粗斜代码、链接）；出处成文末一节 |
-| 见字如面的块（`h`、`p`、`li`、`quote`、`code`、`table`、`hr`、`pic`、`note`；run 的粗斜下划删除、代码、上标、高亮色、链接、行内图）+ 主题色 | 一一对应；主题色、字体进 `Look`；目录、页眉标题、页码进 `Look` |
+| Pith `research-engine::render::Doc`（标题、副标题、短答、各节；`Text`、`Strong`、`Ref`、`Link`、`Flag`、`Tag`；段落、两种列表、表格、引文、小标题） | 署名 → `meta.subtitle`；「短答」/「概要」和「全过程」→ 标题 1，各节 → 标题 2（没有「全过程」时标题 1）；小标题 → 标题 3；`Ref` → 加粗的 `Ref`，事实表那一行带同名书签；`Flag` → 红字黄底加粗的 `Text`，后面红字「（原因）」；`Tag` → 深黄的「〔标签〕」。转换函数 `tests/convert/mod.rs` 的 `from_pith_report` |
+| Pomelo 回复的 Markdown + 出处 | `neutral::from_markdown`（pulldown-cmark：标题 1–6、多层列表、任务框、表格、引用、代码、分隔线、行内粗斜删除线代码、链接、脚注）；出处成文末一节「出处」 |
+| 见字如面的块（`h`、`p`、`li`、`quote`、`code`、`table`、`hr`、`pic`、`note`；run 的粗斜下划删除、代码、上标、高亮色、链接、行内图）+ 主题色 | 一一对应；连着的 `li` 合成一个列表（`mark` 是数字的是有序，☑ / ☐ 是任务项，做完的加删除线和浅色）；表格第一行作表头；日期和标签照原来的分隔写进 `meta.byline`；主题色、字体、页边距进 `Look`；目录（印刷的标题「目　录」用 `toc` 块）、页眉（「标题　见字如面」）、页码进 `Look`。转换函数 `tests/convert/mod.rs` 的 `from_article` |
 
 图片由 App 交字节（HEIC、WebP 这类先由 App 转成 JPEG；以后 engine-image 管）。公式、图表这类 App 画好的图也作 `Picture`。
+
+**和旧代码比**（Phase 3，`tests/create_baseline.rs`）：12 份旧生成的输入换成中性文档写出，纯文字逐字一样、标题、表格、图、跳转逐个一样；不一样的地方（表格后的空段、真链接、真列表编号、目录列 1–3 级、页眉一行字）逐条写在 `tests/fixtures/baseline/v0.3/DIFF.md`。12 份 Word 都打得开、导得出 PDF。
+
+**工具 `word_create`**（`tools/word_create.json`）：`markdown`（加 `sources`）或 `doc` 二选一，`title`、`look`、`template`（模板文件）、`name`；图片的 `src` 写文件路径，工具经 `Ctx.files` 读字节。新文件作附件（`Attachment`，`.docx`）交回，`data` 是 `Created` 的数加 `name`、`bytes`；命令行加 `--out <目录>` 写出。
 
 ## 4. 读的编号和 find 的位置
 

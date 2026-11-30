@@ -3,8 +3,9 @@
 //!
 //!   cargo test --features samples --test word_app -- --ignored --nocapture
 //!
-//! 文件夹默认 `local/word-check/`（`ENGINE_WORD_CHECK_DIR` 可另指）。Word 有沙盒：第一次打开这个文件夹里的
-//! 文件会弹「Grant File Access」，请站主选整个文件夹授权一次，之后不用再点。导出的 PDF 留在同一处，可以打开看样子。
+//! 文件夹默认 `local/word-check/`（`ENGINE_WORD_CHECK_DIR` 可另指）。Word 有沙盒：每个新路径第一次打开都弹
+//! 「Grant File Access」，只能站主一份一份点。所以文件名固定（`SLOTS`，已经授权过的五个路径），要核对更多的文件时
+//! 轮流放进这五个路径（`word_opens_the_converted_files`），导出的 PDF 另存一份到 `local/runs/v0.3.0/word-check/`。
 
 #![cfg(all(feature = "samples", target_os = "macos"))]
 
@@ -14,6 +15,17 @@ use std::time::{Duration, Instant};
 
 use engine_word::create::{self, Options};
 use engine_word::samples;
+
+mod convert;
+
+/// 站主在 Word 里授权过的文件名（同一个路径以后不用再点）
+const SLOTS: [&str; 5] = [
+    "created-plain",
+    "created-look",
+    "created-template",
+    "created-template-polish",
+    "polish",
+];
 
 fn dir() -> PathBuf {
     std::env::var_os("ENGINE_WORD_CHECK_DIR")
@@ -111,4 +123,43 @@ fn word_opens_what_we_make() {
     }
     println!("共 {} 份，不过 {failed} 份", files.len());
     assert_eq!(failed, 0);
+}
+
+/// 一批文件轮流放进授权过的路径，借 Word 打开、导出 PDF；PDF 另存到 `keep` 下，名字用文件自己的
+fn through_slots(files: &[(String, Vec<u8>)], keep: &Path) -> usize {
+    let dir = dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(keep).unwrap();
+    let mut failed = 0;
+    for (k, (name, bytes)) in files.iter().enumerate() {
+        let slot = SLOTS[k % SLOTS.len()];
+        let docx = dir.join(format!("{slot}.docx"));
+        let pdf = dir.join(format!("{slot}.pdf"));
+        std::fs::write(&docx, bytes).unwrap();
+        match through_word(&docx, &pdf, 90) {
+            Ok(()) => {
+                let kept = keep.join(format!("{name}.pdf"));
+                std::fs::copy(&pdf, &kept).unwrap();
+                println!("✓ {name}：{}", kept.display());
+            }
+            Err(e) => {
+                failed += 1;
+                println!("✗ {name}：{e}");
+            }
+        }
+    }
+    println!("共 {} 份，不过 {failed} 份", files.len());
+    failed
+}
+
+#[test]
+#[ignore = "要本机装的 Word；用已经授权过的五个路径"]
+fn word_opens_the_converted_files() {
+    // Phase 3：三处旧生成的输入换成中性文档、由引擎写出的 12 份
+    let files: Vec<(String, Vec<u8>)> = convert::pairs()
+        .into_iter()
+        .map(|p| (p.name, p.new.bytes))
+        .collect();
+    let keep = Path::new(env!("CARGO_MANIFEST_DIR")).join("local/runs/v0.3.0/word-check");
+    assert_eq!(through_slots(&files, &keep), 0);
 }
