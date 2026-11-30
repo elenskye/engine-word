@@ -104,9 +104,10 @@ pub enum ListKind {
 }
 
 /// 页眉页脚的种类（`w:headerReference` 的 `w:type`）
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HeaderKind {
+    #[default]
     Default,
     First,
     Even,
@@ -500,7 +501,7 @@ const FIELD_KINDS: &[&str] = &[
 ];
 
 /// 域代码 → 种类
-fn field_kind(instr: &str) -> &'static str {
+pub(crate) fn field_kind(instr: &str) -> &'static str {
     let mut words = instr.split_whitespace();
     let first = words.next().unwrap_or("").to_ascii_uppercase();
     let second = words.next().unwrap_or("").to_ascii_uppercase();

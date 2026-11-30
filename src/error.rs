@@ -73,6 +73,10 @@ pub enum Error {
     BadDoc(String),
     /// 写出的文件独立核对不过，没有交出文件（v0.3）；内容是哪里不对，只进日志
     VerifyFailed(String),
+    /// 润色：段落编号处的开头和交来的 `starts_with` 对不上（v0.3）；内容是一句中文说明
+    ParaMismatch(String),
+    /// 润色：这一段（或这一处）不能改（v0.3）；内容是一句中文说明，写清原因
+    NotEditable(String),
     /// App 取消了
     Cancelled,
     /// 引擎自己的错（写内存里的压缩包失败之类），不该出现
@@ -95,6 +99,8 @@ impl Error {
             Error::BadRange(_) => "bad_range",
             Error::BadDoc(_) => "bad_doc",
             Error::VerifyFailed(_) => "verify_failed",
+            Error::ParaMismatch(_) => "para_mismatch",
+            Error::NotEditable(_) => "not_editable",
             Error::Cancelled => "cancelled",
             Error::Internal(_) => "internal",
         }
@@ -125,6 +131,12 @@ impl Error {
             Error::VerifyFailed(_) => {
                 "告诉用户引擎没能写出核对得过的文件，这次没有交出文件；可以换个写法再试。"
             }
+            Error::ParaMismatch(_) => {
+                "文件变了或编号记错了：重新 word_read 那几段，照新的编号和开头再改。"
+            }
+            Error::NotEditable(_) => {
+                "换一段改，或者把不能动的那几个字（引文、域、制表符、换行）原样留着再改；实在要改请用户在 Word 里改。"
+            }
             Error::Cancelled => "用户取消了，不用重试。",
             Error::Internal(_) => "告诉用户引擎出了错，可以再试一次。",
         }
@@ -136,6 +148,8 @@ impl Error {
             self,
             Error::BadRange(_)
                 | Error::BadDoc(_)
+                | Error::ParaMismatch(_)
+                | Error::NotEditable(_)
                 | Error::AutomationDenied(_)
                 | Error::Timeout(_)
                 | Error::Internal(_)
@@ -199,6 +213,7 @@ impl fmt::Display for Error {
             Error::BadRange(what) => f.write_str(what),
             Error::BadDoc(why) => write!(f, "文档内容不对：{why}"),
             Error::VerifyFailed(_) => f.write_str("写出的文件核对不过，没有交出文件"),
+            Error::ParaMismatch(why) | Error::NotEditable(why) => f.write_str(why),
             Error::Cancelled => f.write_str("取消了"),
             Error::Internal(_) => f.write_str("引擎内部出错"),
         }

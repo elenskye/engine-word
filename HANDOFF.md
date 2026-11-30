@@ -1,6 +1,6 @@
 # HANDOFF
 
-更新：2026-11-30 · v0.3.0 Phase 3 做完（3、4、5 一起做，这一份在 Phase 5 收尾时重写） · 本机 Claude（从 Pith 的会话来，Pith `CLAUDE.md` 规则 10；站主说 Phase 1、2 一起做）
+更新：2026-11-30 · v0.3.0 Phase 4 做完（3、4、5 一起做，这一份在 Phase 5 收尾时重写） · 本机 Claude（从 Pith 的会话来，Pith `CLAUDE.md` 规则 10；站主说 Phase 1、2 一起做）
 
 > 2026-11-30：先做完引擎、再接 App（`decisions/0005`，总仓库 `0016`）。v0.3 的范围见 `decisions/0006`。
 
@@ -14,7 +14,8 @@ v0.2.0 已发（tag `v0.2.0`，已推）。**v0.3.0「生成与润色」**做到
 | --- | --- | --- |
 | 1 对照和稳定编号 | `bca475b` | 钉 engine-core `v0.5.0`；读和找的每段带 `key`；旧代码的对照存进 `tests/fixtures/baseline/v0.3/`；润色样本 |
 | 2 中性文档和写出 | `bd9167a` | `neutral`、`create`：中性文档写成 .docx（素净、App 交的样子、模板），写出前读回核对；JSON Schema；借 Word 核对 |
-| 3 三处换过来和 `word_create` | 见 `git log` | `neutral::from_markdown`（pulldown-cmark）；Pith 报告、见字如面的转换函数（`tests/convert/`）；和旧代码比纯文字、结构，差别写进 `tests/fixtures/baseline/v0.3/DIFF.md`；`word_create` 工具和命令行 `--out`；12 份借 Word 核对全过 |
+| 3 三处换过来和 `word_create` | `257bd08` | `neutral::from_markdown`（pulldown-cmark）；Pith 报告、见字如面的转换函数（`tests/convert/`）；和旧代码比纯文字、结构，差别写进 `tests/fixtures/baseline/v0.3/DIFF.md`；`word_create` 工具和命令行 `--out`；12 份借 Word 核对全过 |
+| 4 润色写回：正文和表格 | 见 `git log` | `edit::apply`：字差映射到 run，只改不同的字；Pomelo 的 16 个用例逐字节一样；不行的那几处不改、别的照改；样本、真实副本每段原样写回、随机改全过；`decisions/0008` |
 
 ### Phase 1：对照和稳定编号
 

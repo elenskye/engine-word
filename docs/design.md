@@ -76,6 +76,7 @@
 - `find::{find, paras, Scope, WordLoc}`，`Document::find(&query, &scope, &cancel)`（Phase 5，§4）。
 - `Error` 加了 `BadRange`、`Cancelled` 和 `hint()`、`retry()`；`Format` 能序列化（`docx`、`pages`……）、有 `label()`。
 - `tools::{toolkit, manifest, call}`，命令行 `src/bin/engine-word.rs`（Phase 5）。
+- v0.3 Phase 4：`edit::{apply, Edit, In, Edited, Changed, Rejected}`；`Error` 加了 `ParaMismatch`、`NotEditable`（种类 `para_mismatch`、`not_editable`）；`read::HeaderKind` 能反序列化、默认 `Default`。
 - v0.3 Phase 3：`neutral::from_markdown(md, &sources) -> Doc`（pulldown-cmark）；工具 `word_create`（新文件作 engine-core 的附件交回，命令行 `--out` 写出）。
 
 ```rust
@@ -87,7 +88,7 @@ doc.find(&query, &Scope { parts, paras }, &cancel)?;                        // F
 
 create::docx(&neutral::Doc, &create::Options { media, template })?;   // Created { bytes, 段数、页面…}（v0.3 Phase 2，已做）
 neutral::from_markdown(md, &sources);       // Markdown → 中性文档（v0.3 Phase 3，已做）
-edit::apply(&doc, &[Edit])?;                // (Vec<u8>, EditReport)，写出前核对（v0.3）
+edit::apply(&doc, &[Edit])?;                // Edited { bytes, changed, rejected, parts }，写出前核对（v0.3 Phase 4，已做）
 format::apply(&doc, &Spec, &Plan)?;         // (Vec<u8>, Report)，写出前核对（v0.4）
 verify::compare(&before, &after, &Allowed)?;                                // Vec<Problem>
 
@@ -187,7 +188,16 @@ Look   = fonts、colors、size_pt、line、title_align、page（纸张、横向�
 - 别的段落、别的故事部件逐字相同；
 - 不该动的部件逐字节相同。
 
-核对不过就不交文件。实现搬到 Pith 的 `xml::XmlDoc` 可编辑树上，和排版用同一个底子；Pomelo 现在直接按字节区间改字符串，搬的时候改写法，行为照旧（§7 的对照测试保证）。
+核对不过就不交文件（`verify_failed`）。
+
+**Phase 4 定稿**（`src/edit.rs`，取舍见 `decisions/0008`）：
+
+- `Edit { in, note, section, kind, para, starts_with, text }`：`in` 是 `body`（默认）、`footnote`、`endnote`、`header`、`footer`；正文的 `para` 是「读」的段落编号（表格格子里的段也编）；脚注、尾注用 `note`（第几条，和读出的「脚注 N」一样）；页眉页脚用 `section`（读出的「第 1–2 节页眉」里任一节，默认 1）+ `kind`（`default`、`first`、`even`）；`para` 在脚注、页眉里从 1 起。
+- `apply(&doc, &edits) -> Edited { bytes, changed: [Changed { label, in, para, added, deleted, partial }], rejected: [Rejected { label, in, para, kind, why }], parts }`。编号都按改之前的文档算。不行的那几处不改、写进 `rejected`（`para_mismatch`、`not_editable`、`bad_range`），别的照改；一处都没改成时 `changed` 是空的。
+- 表格格子、脚注、页眉页脚的段只改字和粗斜下划线；正文段能改标题、列表、加段、删段。一段里碰到制表符、换行（Phase 5 起还有引文、域、内容控件）的那一处不改，别的照改，`partial` 为真。
+- 实现：roxmltree 定位（和「读」同一个解析器，编号和字一一对得上），按字节替换，没改的字节原样。写出前读回逐段核对、`verify::story_of` 比域代码、书签、图片这些。
+- **和 Pomelo 比**（`tests/edit_baseline.rs`）：Pomelo 的 25 个用例里 16 个改成的逐字节一样；5 个拒绝的照旧拒绝、原因一样（表格里合并格子那个，按「其余照改」别的格子改了）；4 个按「项」才有的写不出来（整表改成字、删表、加行、整格改好几段）。
+- **样本和真实副本**（`tests/edit.rs`）：每一段原样写回，文件逐字节一样；随机改几处字，只有点名的段变了、别的部件逐字节不变。真实副本 32 份 .docx：原样写回 14,639 段、随机改 703 段，全过。
 
 ## 6. 排版搬过来的边界（v0.4）
 
