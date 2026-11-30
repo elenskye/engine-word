@@ -13,7 +13,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use engine_word::Document;
 use engine_word::create::{self, Options};
+use engine_word::edit::{self, Edit, In};
+use engine_word::read::{HeaderKind, Parts, ReadOptions, View};
 use engine_word::samples;
 
 mod convert;
@@ -160,6 +163,104 @@ fn word_opens_the_converted_files() {
         .into_iter()
         .map(|p| (p.name, p.new.bytes))
         .collect();
+    let keep = Path::new(env!("CARGO_MANIFEST_DIR")).join("local/runs/v0.3.0/word-check");
+    assert_eq!(through_slots(&files, &keep), 0);
+}
+
+/// 改过的文件：润色样本（引文前后、脚注、尾注、页眉、加段、删段、改成标题）；有 `ENGINE_WORD_REAL` 时再加两份
+/// 真实论文副本，每份随便挑二十段在中间加两个字
+fn edited_files() -> Vec<(String, Vec<u8>)> {
+    let polish = samples::build_polish().write().unwrap();
+    let doc = Document::open(&polish).unwrap();
+    let edits = vec![
+        Edit::body(
+            2,
+            "政治效能感",
+            "政治效能感是公民参与政治的重要前提（Campbell 等，1954）。后来的研究进一步区分了内在效能感与外在效能感（Niemi 等，1991）。",
+        ),
+        Edit::body(
+            3,
+            "国内研究",
+            "国内已有研究（张三，2020）大多以问卷为主，**缺少追踪数据**。",
+        ),
+        Edit::body(7, "本文", "## 本文的研究问题有三个。\n\n这一段是新加的。"),
+        Edit::body(23, "（本章完）", ""),
+        Edit {
+            place: In::Footnote,
+            note: Some(1),
+            ..Edit::body(2, "这一", "这一脚注的第二段，含英文。")
+        },
+        Edit {
+            place: In::Header,
+            section: Some(1),
+            kind: Some(HeaderKind::Even),
+            ..Edit::body(1, "示例", "示例大学硕士论文")
+        },
+    ];
+    let out = edit::apply(&doc, &edits).unwrap();
+    assert!(out.rejected.is_empty(), "{:?}", out.rejected);
+    let mut files = vec![("edited-polish".to_string(), out.bytes)];
+    if let Some(dir) = std::env::var_os("ENGINE_WORD_REAL") {
+        let dir = PathBuf::from(dir);
+        for name in [
+            "real-thesis/src/毕业论文_终稿.docx",
+            "real-thesis/out/毕业论文_终稿-pith-apa.docx",
+        ] {
+            let Ok(bytes) = std::fs::read(dir.join(name)) else {
+                continue;
+            };
+            let doc = Document::open(&bytes).unwrap();
+            let r = doc
+                .read(&ReadOptions {
+                    parts: Parts::ALL,
+                    view: View::Marked,
+                    ..ReadOptions::ALL
+                })
+                .unwrap();
+            let edits: Vec<Edit> = r
+                .paras
+                .iter()
+                .filter(|p| p.fixed.is_none() && !p.copy && p.text.chars().count() > 20)
+                .step_by(7)
+                .take(20)
+                .map(|p| {
+                    let cs: Vec<char> = p.text.chars().collect();
+                    let k = cs.len() / 2;
+                    let new: String = cs[..k]
+                        .iter()
+                        .chain(['改', '过'].iter())
+                        .chain(&cs[k..])
+                        .collect();
+                    Edit::for_para(p, new)
+                })
+                .collect();
+            let out = edit::apply(&doc, &edits).unwrap();
+            println!(
+                "{name}：改了 {} 段，没改 {} 处",
+                out.changed.len(),
+                out.rejected.len()
+            );
+            let stem = Path::new(name)
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
+            files.push((format!("edited-{stem}"), out.bytes));
+        }
+        // 引文旁加了字的那份（`tests/edit_citations.rs` 的 `zotero_check_copy` 写的）
+        let z = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("local/runs/v0.3.0/zotero-check/毕业论文_终稿-引文旁加了（改）.docx");
+        if let Ok(bytes) = std::fs::read(&z) {
+            files.push(("edited-zotero-check".into(), bytes));
+        }
+    }
+    files
+}
+
+#[test]
+#[ignore = "要本机装的 Word；用已经授权过的五个路径"]
+fn word_opens_edited_files() {
+    let files = edited_files();
     let keep = Path::new(env!("CARGO_MANIFEST_DIR")).join("local/runs/v0.3.0/word-check");
     assert_eq!(through_slots(&files, &keep), 0);
 }

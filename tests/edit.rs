@@ -73,18 +73,17 @@ fn sample_files() -> Vec<(String, Vec<u8>)> {
     out
 }
 
-fn starts(text: &str) -> String {
-    text.chars().take(8).collect()
-}
-
 /// 每一段（能改的）照读出来的原样写回：一处都不改，文件的每个部件逐字节一样
 fn round_trip(name: &str, bytes: &[u8]) -> Result<usize, String> {
     let r = all(bytes);
+    // 正文、脚注尾注、页眉页脚（批注在 v0.5）
     let edits: Vec<Edit> = r
         .paras
         .iter()
+        .chain(&r.notes)
+        .chain(&r.headers)
         .filter(|p| !p.copy && p.fixed.is_none_or(|f| f == "空段"))
-        .map(|p| Edit::body(p.para, starts(&p.text), p.text.clone()))
+        .map(|p| Edit::for_para(p, p.text.clone()))
         .collect();
     let out = edit::apply(&Document::open(bytes).unwrap(), &edits).map_err(|e| e.to_string())?;
     if !out.changed.is_empty() || !out.rejected.is_empty() {
@@ -122,10 +121,19 @@ impl Lcg {
 /// 变成要的样子；别的部件逐字节不变
 fn random_edits(name: &str, bytes: &[u8], seed: u64, how_many: usize) -> Result<usize, String> {
     let r = all(bytes);
-    let pick: Vec<_> = r
-        .paras
+    // 正文、脚注尾注、页眉页脚里一起挑：(哪一组, 组里第几段)
+    let groups = [&r.paras, &r.notes, &r.headers];
+    let pick: Vec<(usize, usize)> = groups
         .iter()
-        .filter(|p| !p.copy && p.fixed.is_none() && p.plain.chars().any(char::is_alphanumeric))
+        .enumerate()
+        .flat_map(|(g, list)| {
+            list.iter()
+                .enumerate()
+                .filter(|(_, p)| {
+                    !p.copy && p.fixed.is_none() && p.plain.chars().any(char::is_alphanumeric)
+                })
+                .map(move |(k, _)| (g, k))
+        })
         .collect();
     if pick.is_empty() {
         return Ok(0);
@@ -139,17 +147,29 @@ fn random_edits(name: &str, bytes: &[u8], seed: u64, how_many: usize) -> Result<
         }
     }
     let mut edits = Vec::new();
-    let mut want: Vec<(usize, String)> = Vec::new();
+    let mut want: Vec<((usize, usize), String)> = Vec::new();
     for &i in &chosen {
-        let p = pick[i];
+        let (g, idx) = pick[i];
+        let p = &groups[g][idx];
         let cs: Vec<char> = p.text.chars().collect();
-        // 能换的字：字母数字汉字，前面不是转义的反斜杠
+        // 不能动的几处（引文、域）在给模型的字里的位置，避开
+        let mut locked = vec![false; cs.len()];
+        for l in &p.locked {
+            let lc: Vec<char> = l.text.chars().collect();
+            if lc.is_empty() {
+                continue;
+            }
+            for s in 0..cs.len().saturating_sub(lc.len() - 1) {
+                if cs[s..s + lc.len()] == lc[..] {
+                    locked[s..s + lc.len()].iter_mut().for_each(|x| *x = true);
+                }
+            }
+        }
+        // 能换的字：字母数字汉字，前面不是转义的反斜杠；不碰「1. 」的 1
         let spots: Vec<usize> = (0..cs.len())
+            .filter(|&k| !locked[k])
             .filter(|&k| cs[k].is_alphanumeric() && (k == 0 || cs[k - 1] != '\\'))
-            .filter(|&k| {
-                // 不碰标题、列表的记号（「1. 」的 1）
-                !(k == 0 && (p.list == Some(ListKind::Number)))
-            })
+            .filter(|&k| !(k == 0 && (p.list == Some(ListKind::Number))))
             .collect();
         let Some(&k) = spots.get(rng.next(spots.len())) else {
             continue;
@@ -171,33 +191,37 @@ fn random_edits(name: &str, bytes: &[u8], seed: u64, how_many: usize) -> Result<
         let mut expect: String = plain[..at].iter().collect();
         expect.push_str("改动");
         expect.extend(&plain[at + 1..]);
-        edits.push(Edit::body(p.para, starts(&p.text), new));
-        want.push((p.para, expect));
+        edits.push(Edit::for_para(p, new));
+        want.push(((g, idx), expect));
     }
     let out = edit::apply(&Document::open(bytes).unwrap(), &edits)
         .map_err(|e| format!("{name}：{e}（{:?}）", e.detail()))?;
-    let after = all(&out.bytes);
-    if after.total != r.total {
-        return Err(format!("{name}：段数变了"));
-    }
-    let rejected: Vec<usize> = out.rejected.iter().map(|x| x.para).collect();
-    for (old, new) in r.paras.iter().zip(&after.paras) {
-        let wanted = want
-            .iter()
-            .find(|w| w.0 == old.para && !rejected.contains(&w.0))
-            .map(|w| w.1.as_str());
-        let expect = wanted.unwrap_or(&old.plain);
-        if new.plain != expect {
-            return Err(format!(
-                "{name} 第 {} 段：应该「{expect}」，读回来「{}」；拒绝 {:?}",
-                old.para, new.plain, out.rejected
-            ));
+    for x in &out.rejected {
+        // 一段里的 run 不只有字、又要拆 run 时整段不改；挑的字刚好在引文这类里面（标记把它拆开了）时那一处不改；
+        // 别的不该拒绝
+        if !x.why.contains("格式改不了") && !x.why.contains("改到了") {
+            return Err(format!("{name}：不该拒绝 {x:?}"));
         }
     }
-    for x in &out.rejected {
-        // 一段里的 run 不只有字、又要拆 run 时整段不改；别的不该拒绝
-        if !x.why.contains("格式改不了") {
-            return Err(format!("{name}：不该拒绝 {x:?}"));
+    let rejected: Vec<(usize, usize)> = out.rejected.iter().map(|x| want[x.edit].0).collect();
+    let after = all(&out.bytes);
+    let after_groups = [&after.paras, &after.notes, &after.headers];
+    for g in 0..3 {
+        if groups[g].len() != after_groups[g].len() {
+            return Err(format!("{name}：段数变了"));
+        }
+        for (k, (old, new)) in groups[g].iter().zip(after_groups[g]).enumerate() {
+            let wanted = want
+                .iter()
+                .find(|w| w.0 == (g, k) && !rejected.contains(&w.0))
+                .map(|w| w.1.as_str());
+            let expect = wanted.unwrap_or(&old.plain);
+            if new.plain != expect {
+                return Err(format!(
+                    "{name} {}：应该「{expect}」，读回来「{}」；拒绝 {:?}",
+                    old.label, new.plain, out.rejected
+                ));
+            }
         }
     }
     let (a, b) = (

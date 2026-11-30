@@ -50,7 +50,8 @@ pub enum In {
 /// 一处改动：哪一段（段落编号 + 开头几个字）改成什么。
 ///
 /// - 正文：`para` 是「读」的段落编号（表格里的也编）。
-/// - 脚注、尾注：`note` 是第几条（和读出的「脚注 N」一样），`para` 是这一条里的第几段（从 1 起）。
+/// - 脚注、尾注：`note` 是第几条（和读出的「脚注 N」一样），或者 `id`（「读」的 `container` 里的 `w:id`），
+///   `para` 是这一条里的第几段（从 1 起）。
 /// - 页眉、页脚：`section` 是第几节（读出的「第 1–2 节页眉」里任一节都行，默认 1），`kind` 是 `default`（默认）、
 ///   `first`（首页）、`even`（偶数页），`para` 是这个页眉页脚里的第几段。
 /// - `text`：新的文字，写法和「读」的一样；空的是删段（格子、脚注、页眉里是把字删光）；空行是在后面加段。
@@ -61,6 +62,8 @@ pub struct Edit {
     pub place: In,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +81,7 @@ impl Edit {
         Edit {
             place: In::Body,
             note: None,
+            id: None,
             section: None,
             kind: None,
             para,
@@ -85,11 +89,41 @@ impl Edit {
             text: text.into(),
         }
     }
+
+    /// 「读」给的一段改成 `text`：位置照它的 `container` 和 `para`，开头照它的前 8 个字（App 接线用）。
+    /// 批注里的段不能改（v0.5），交回的改动会被拒绝。
+    pub fn for_para(p: &Para, text: impl Into<String>) -> Edit {
+        let mut e = Edit::body(p.para, p.text.chars().take(8).collect::<String>(), text);
+        match p.container {
+            Container::Body | Container::Table { .. } | Container::TextBox => {}
+            Container::Footnote { id } | Container::Endnote { id } => {
+                e.place = if matches!(p.container, Container::Footnote { .. }) {
+                    In::Footnote
+                } else {
+                    In::Endnote
+                };
+                e.id = Some(id);
+            }
+            Container::Header { section, kind } | Container::Footer { section, kind } => {
+                e.place = if matches!(p.container, Container::Header { .. }) {
+                    In::Header
+                } else {
+                    In::Footer
+                };
+                e.section = Some(section);
+                e.kind = Some(kind);
+            }
+            Container::Comment { .. } => e.para = 0,
+        }
+        e
+    }
 }
 
 /// 改了的一段
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Changed {
+    /// 第几处改动（`edits` 里的下标，从 0 起）
+    pub edit: usize,
     /// 给人看的位置，和「读」一样
     pub label: String,
     #[serde(rename = "in")]
@@ -106,6 +140,8 @@ pub struct Changed {
 /// 没改的一处
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Rejected {
+    /// 第几处改动（`edits` 里的下标，从 0 起）
+    pub edit: usize,
     pub label: String,
     #[serde(rename = "in")]
     pub place: In,
@@ -159,17 +195,22 @@ pub fn apply(doc: &Document, edits: &[Edit]) -> Result<Edited> {
         let t = match resolve(e, &reading, &main_tree, &main, &rels) {
             Ok(t) => t,
             Err(r) => {
-                rejected.push(r);
+                rejected.push(Rejected { edit: i, ..r });
                 continue;
             }
         };
         let reject = |kind, why: String| Rejected {
+            edit: i,
             label: t.info.label.clone(),
             place: e.place,
             para: e.para,
             kind,
             why,
         };
+        // 和读出来的一样：不用改（空白段原样写回不算删段，标题开头的空格也不丢；同一个页眉部件「读」列两次也不算重复）
+        if e.text == t.info.text {
+            continue;
+        }
         if !seen.insert((t.part.clone(), t.loc.clone())) {
             rejected.push(reject(
                 "not_editable",
@@ -186,10 +227,6 @@ pub fn apply(doc: &Document, edits: &[Edit]) -> Result<Edited> {
                     outline::snippet(&t.info.text, 20)
                 ),
             ));
-            continue;
-        }
-        // 和读出来的一样：不用改（空白段原样写回不算删段，标题开头的空格也不丢）
-        if e.text == t.info.text {
             continue;
         }
         if t.info.copy {
@@ -242,6 +279,7 @@ pub fn apply(doc: &Document, edits: &[Edit]) -> Result<Edited> {
             let e = &edits[t.edit];
             let Some(p) = t.loc.node(tree_ref) else {
                 rejected.push(Rejected {
+                    edit: t.edit,
                     label: t.info.label.clone(),
                     place: e.place,
                     para: e.para,
@@ -261,6 +299,7 @@ pub fn apply(doc: &Document, edits: &[Edit]) -> Result<Edited> {
             };
             match plan(&ctx, p, &t.info, &e.text) {
                 Err(why) => rejected.push(Rejected {
+                    edit: t.edit,
                     label: t.info.label.clone(),
                     place: e.place,
                     para: e.para,
@@ -270,6 +309,7 @@ pub fn apply(doc: &Document, edits: &[Edit]) -> Result<Edited> {
                 Ok(pl) => {
                     for why in &pl.skipped {
                         rejected.push(Rejected {
+                            edit: t.edit,
                             label: t.info.label.clone(),
                             place: e.place,
                             para: e.para,
@@ -285,6 +325,7 @@ pub fn apply(doc: &Document, edits: &[Edit]) -> Result<Edited> {
                     }
                     patches.extend(pl.patches);
                     changed.push(Changed {
+                        edit: t.edit,
                         label: t.info.label.clone(),
                         place: e.place,
                         para: e.para,
@@ -309,7 +350,8 @@ pub fn apply(doc: &Document, edits: &[Edit]) -> Result<Edited> {
         });
         new_parts.push((part, new_src));
     }
-    changed.sort_by_key(|c| (c.place != In::Body, c.para));
+    changed.sort_by_key(|c| c.edit);
+    rejected.sort_by_key(|r| r.edit);
 
     let mut out = pkg.clone();
     for (name, xml) in &new_parts {
@@ -422,6 +464,7 @@ impl Rels {
 
 fn bad_range(e: &Edit, label: String, why: String) -> Rejected {
     Rejected {
+        edit: 0,
         label,
         place: e.place,
         para: e.para,
@@ -461,14 +504,6 @@ fn resolve(
         In::Footnote | In::Endnote => {
             let endnote = e.place == In::Endnote;
             let name = if endnote { "尾注" } else { "脚注" };
-            let Some(n) = e.note.filter(|n| *n > 0) else {
-                return Err(bad_range(
-                    e,
-                    name.into(),
-                    format!("改{name}要写 note：第几条（和读出的「{name} N」一样）"),
-                ));
-            };
-            let label = format!("{name} {n}");
             // 正文里第几次引用的是哪一条（和「读」的编号一样）
             let tag = if endnote {
                 "endnoteReference"
@@ -482,12 +517,32 @@ fn resolve(
                     order.push(id);
                 }
             }
-            let Some(id) = order.get(n - 1).map(|s| s.to_string()) else {
-                return Err(bad_range(
-                    e,
-                    label,
-                    format!("没有{name} {n}：正文里一共引用了 {} 条", order.len()),
-                ));
+            let (id, label) = match (e.note.filter(|n| *n > 0), e.id) {
+                (Some(n), _) => match order.get(n - 1) {
+                    Some(id) => (id.to_string(), format!("{name} {n}")),
+                    None => {
+                        return Err(bad_range(
+                            e,
+                            format!("{name} {n}"),
+                            format!("没有{name} {n}：正文里一共引用了 {} 条", order.len()),
+                        ));
+                    }
+                },
+                (None, Some(id)) => {
+                    let id = id.to_string();
+                    let label = match order.iter().position(|x| *x == id) {
+                        Some(k) => format!("{name} {}", k + 1),
+                        None => format!("{name}（id {id}）"),
+                    };
+                    (id, label)
+                }
+                (None, None) => {
+                    return Err(bad_range(
+                        e,
+                        name.into(),
+                        format!("改{name}要写 note：第几条（和读出的「{name} N」一样）"),
+                    ));
+                }
             };
             let id_num: i64 = id.parse().unwrap_or(0);
             let paras: Vec<&Para> = reading
@@ -500,11 +555,8 @@ fn resolve(
                 })
                 .collect();
             let Some(info) = paras.get(e.para.wrapping_sub(1)) else {
-                return Err(bad_range(
-                    e,
-                    label,
-                    format!("{name} {n} 没有第 {} 段：一共 {} 段", e.para, paras.len()),
-                ));
+                let why = format!("{label}没有第 {} 段：一共 {} 段", e.para, paras.len());
+                return Err(bad_range(e, label, why));
             };
             let part = rels
                 .by_type(if endnote { "endnotes" } else { "footnotes" })
@@ -1001,6 +1053,24 @@ impl Analyzed {
             })
             .collect()
     }
+}
+
+/// 段里不能动的几处（「读」列出来给模型看）：最外层的域、内容控件，和它们显示的字
+pub(crate) fn locked_of(p: Node) -> Vec<(&'static str, String)> {
+    let a = Analyzed::of(p.document().input_text(), p);
+    a.regions
+        .iter()
+        .enumerate()
+        .filter(|(i, r)| {
+            !a.regions.iter().enumerate().any(|(j, g)| {
+                j != *i
+                    && g.start <= r.start
+                    && r.end <= g.end
+                    && (g.start, g.end) != (r.start, r.end)
+            })
+        })
+        .map(|(_, r)| (r.kind, r.shown.clone()))
+        .collect()
 }
 
 // ---------- 新文字的写法 ----------

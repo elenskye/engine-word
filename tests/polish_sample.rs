@@ -1,5 +1,6 @@
 //! 润色样本（`samples::build_polish`，v0.3 Phase 1）：每个部件是合法的 XML、读进来直接写回逐字节一样；
-//! 「读」认出各种域、控件和容器。这里记的是 v0.2 的行为：带引文的段整段不能改，Phase 5 放开引文外的字时改。
+//! 「读」认出各种域、控件和容器。v0.3 Phase 5 起带引文、交叉引用、题注编号这类段内的域的段能改，
+//! 域和引文控件里的字列在 `locked` 里不能动；参考文献表、目录、页码照旧整段不能改。
 
 #![cfg(feature = "samples")]
 
@@ -42,13 +43,44 @@ fn reading_sees_citations_fields_and_containers() {
             .unwrap_or_else(|| panic!("没有「{starts}」"))
             .fixed
     };
-    assert_eq!(fixed("政治效能感是"), Some("域（引文）"));
-    assert_eq!(fixed("国内研究"), Some("内容控件"));
-    assert_eq!(fixed("详见"), None);
-    assert_eq!(fixed("数据来源"), Some("域（超链接）"));
-    assert_eq!(fixed("如表"), Some("域（交叉引用）"));
-    assert_eq!(fixed("本文的研究问题"), None);
-    assert_eq!(fixed("表 1"), Some("域（题注编号）"));
+    let locked = |starts: &str| {
+        r.paras
+            .iter()
+            .find(|p| p.plain.starts_with(starts))
+            .unwrap()
+            .locked
+            .iter()
+            .map(|l| format!("{}：{}", l.kind, l.text))
+            .collect::<Vec<_>>()
+    };
+    for s in [
+        "政治效能感是",
+        "国内研究",
+        "详见",
+        "数据来源",
+        "如表",
+        "本文的研究问题",
+        "表 1",
+    ] {
+        assert_eq!(fixed(s), None, "{s}");
+    }
+    assert_eq!(
+        locked("政治效能感是"),
+        ["引文：（Campbell 等，1954）", "引文：（Niemi 等，1991）"]
+    );
+    assert_eq!(locked("国内研究"), ["引文：（张三，2020）"]);
+    assert!(locked("详见").is_empty());
+    assert_eq!(locked("数据来源").len(), 1);
+    assert!(locked("数据来源")[0].starts_with("超链接："));
+    assert!(locked("如表")[0].starts_with("交叉引用："));
+    assert!(locked("表 1")[0].starts_with("题注编号："));
+    let text = r.to_text();
+    assert!(
+        text.contains(
+            "（脚注 1；引文不能改：（Campbell 等，1954）、（Niemi 等，1991））政治效能感是"
+        ),
+        "{text}"
+    );
     assert_eq!(fixed("问卷编号"), None);
     for entry in ["[1] Campbell", "[2] Niemi", "[3] 张三"] {
         assert_eq!(fixed(entry), Some("域（参考文献表）"), "{entry}");
@@ -70,7 +102,7 @@ fn reading_sees_citations_fields_and_containers() {
     assert_eq!(
         notes,
         [
-            ("脚注 1 第 1 段", Some("域（引文）")),
+            ("脚注 1 第 1 段", None),
             ("脚注 1 第 2 段", None),
             ("尾注 1", None)
         ]

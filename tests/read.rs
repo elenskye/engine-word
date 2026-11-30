@@ -340,7 +340,8 @@ fn fields_are_named_and_followed_across_paragraphs() {
     assert_eq!(
         fixed,
         vec![
-            Some("域（引文）"),
+            // 段内的引文：不再整段不能改（v0.3 Phase 5），引文的字列在 locked 里
+            None,
             Some("域（参考文献表）"),
             Some("域（参考文献表）"),
             Some("域（参考文献表）"),
@@ -351,6 +352,20 @@ fn fields_are_named_and_followed_across_paragraphs() {
     );
     // 域代码不算字，结果算
     assert_eq!(r.paras[0].plain, "如前人所说（张三，2020）");
+    assert_eq!(
+        r.paras[0]
+            .locked
+            .iter()
+            .map(|l| (l.kind, l.text.as_str()))
+            .collect::<Vec<_>>(),
+        [("引文", "（张三，2020）")]
+    );
+    assert!(
+        r.to_text()
+            .contains("[1]（引文不能改：（张三，2020））如前人所说（张三，2020）")
+    );
+    // 跨段的、坏了的域整段不能改，不列 locked
+    assert!(r.paras[1].locked.is_empty() && r.paras[5].locked.is_empty());
 }
 
 /// 正文部件不叫 word/document.xml 时，读、结构摘要、找、快照照样能用
@@ -496,8 +511,16 @@ mod on_samples {
                 Some("修订")
             )
         );
-        assert_eq!(find(&r, "已有综述").fixed, Some("内容控件"));
-        assert_eq!(find(&r, "表 1").fixed, Some("域（题注编号）"));
+        // 段里有公式，整段不能改（里面的引文控件就不另列）
+        assert_eq!(find(&r, "已有综述").fixed, Some("公式"));
+        assert!(find(&r, "已有综述").locked.is_empty());
+        // 题注编号是段内的域：段能改，编号的字不能动
+        let cap = find(&r, "表 1");
+        assert_eq!(cap.fixed, None);
+        assert_eq!(
+            cap.locked.iter().map(|l| l.kind).collect::<Vec<_>>(),
+            ["题注编号"]
+        );
         assert_eq!(find(&r, "第一章 绪论\t").fixed, Some("域（目录）"));
         let math = r
             .paras

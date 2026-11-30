@@ -6,7 +6,7 @@
 //!
 //! 读的三个工具都收 .docx，也收 .doc、.rtf、.odt（只有文字）和 Pages 文稿（借 Pages 导出成 Word 再读），
 //! 走 `legacy::open`（`docs/decisions/0004`）。`word_create`（v0.3）把 Markdown 或中性文档写成新的 .docx，
-//! 文件作附件交回，不写任何文件。
+//! `word_edit`（v0.3）润色写回；两个都把新文件作附件交回，不写任何文件。
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -20,6 +20,7 @@ use engine_core::tool::ToolSpec;
 use serde_json::{Value, json};
 
 use crate::create::{self, Created};
+use crate::edit::{self, Edit, In};
 use crate::find::{self, Scope};
 use crate::legacy::{self, Opened};
 use crate::neutral::{self, Block, Doc, Inline, Look};
@@ -32,6 +33,7 @@ const MANIFEST: &[&str] = &[
     include_str!("../tools/word_outline.json"),
     include_str!("../tools/word_find.json"),
     include_str!("../tools/word_create.json"),
+    include_str!("../tools/word_edit.json"),
 ];
 
 /// 新建一份工具包（默认清单）。App 要改说明、默认值、上限、确认方式或关掉某个工具，用 `with_overrides`。
@@ -48,6 +50,7 @@ pub fn toolkit() -> Toolkit<()> {
             ("word_outline", Handler::new(word_outline)),
             ("word_find", Handler::new(word_find)),
             ("word_create", Handler::new(word_create)),
+            ("word_edit", Handler::new(word_edit)),
         ],
     )
     .expect("清单和实现一一对应")
@@ -720,9 +723,190 @@ fn word_create(
     })
 }
 
+/// 改过的文件叫什么：给了就用（补扩展名），不给和原文件同名
+fn edited_name(given: Option<&str>, file: &str) -> (String, &'static str) {
+    let base = file.rsplit(['/', '\\']).next().unwrap_or("");
+    let lower = base.to_ascii_lowercase();
+    let (ext, mime) = if lower.ends_with(".docm") {
+        (".docm", "application/vnd.ms-word.document.macroEnabled.12")
+    } else if lower.ends_with(".dotx") {
+        (
+            ".dotx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+        )
+    } else if lower.ends_with(".dotm") {
+        (".dotm", "application/vnd.ms-word.template.macroEnabled.12")
+    } else {
+        (".docx", DOCX_MIME)
+    };
+    let raw = given
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(base);
+    let name = file_name(Some(raw), "");
+    let stem = name.strip_suffix(".docx").unwrap_or(&name);
+    let stem = stem
+        .strip_suffix(ext)
+        .or_else(|| stem.strip_suffix(&ext.to_ascii_uppercase()))
+        .unwrap_or(stem);
+    (format!("{stem}{ext}"), mime)
+}
+
+fn place_name(p: In) -> &'static str {
+    match p {
+        In::Body => "正文",
+        In::Footnote => "脚注",
+        In::Endnote => "尾注",
+        In::Header => "页眉",
+        In::Footer => "页脚",
+    }
+}
+
+fn word_edit(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Output, ToolError> {
+    let edits: Vec<Edit> = serde_json::from_value(args["edits"].clone()).map_err(|e| {
+        ToolError::new(
+            "bad_args",
+            format!("edits 的写法不对（{e}）"),
+            "每处写 para、starts_with、text；脚注加 in 和 note，页眉页脚加 in、section、kind。",
+            true,
+        )
+    })?;
+    if edits.is_empty() {
+        return Err(ToolError::new(
+            "bad_args",
+            "edits 是空的",
+            "至少给一处改动。",
+            true,
+        ));
+    }
+    if let Some(k) = edits.iter().position(|e| e.starts_with.trim().is_empty()) {
+        return Err(ToolError::new(
+            "bad_args",
+            format!("第 {} 处改动没写 starts_with", k + 1),
+            "照 word_read 抄这一段开头的几个字，防止改错段。",
+            true,
+        ));
+    }
+    let file = args["file"].as_str().unwrap_or_default();
+    let bytes = ctx.files.read(file)?;
+    ctx.cancel.check()?;
+    let doc = crate::Document::open(&bytes).map_err(|e| match e {
+        Error::NotDocx { .. } => ToolError::new(
+            "not_docx",
+            format!("{e}：只能改 Word 文件（.docx）"),
+            "请用户在 Word 里另存为 .docx 再改；只读的话用 word_read。",
+            false,
+        ),
+        e => tool_error(e),
+    })?;
+    ctx.cancel.check()?;
+    let out = edit::apply(&doc, &edits).map_err(tool_error)?;
+    ctx.cancel.check()?;
+    let (name, mime) = edited_name(args["name"].as_str(), file);
+    let what = |label: &str, place: In| {
+        if place == In::Body || label.starts_with(place_name(place)) {
+            label.to_string()
+        } else {
+            format!("{}（{label}）", place_name(place))
+        }
+    };
+    let mut rejected_lines = String::new();
+    for r in out.rejected.iter().take(30) {
+        let _ = write!(
+            rejected_lines,
+            "\n- 第 {} 处（{}）：{}",
+            r.edit + 1,
+            what(&r.label, r.place),
+            r.why
+        );
+    }
+    if out.rejected.len() > 30 {
+        let _ = write!(rejected_lines, "\n……还有 {} 处", out.rejected.len() - 30);
+    }
+    if out.changed.is_empty() {
+        if out.rejected.is_empty() {
+            return Ok(Output {
+                text: "交来的文字和原文一样，没有要改的，没有交出新文件。".into(),
+                data: json!({ "changed": [], "rejected": [], "parts": [] }),
+                ..Output::default()
+            });
+        }
+        let kind = out.rejected[0].kind;
+        let e = match kind {
+            "para_mismatch" => Error::ParaMismatch(String::new()),
+            "bad_range" => Error::BadRange(String::new()),
+            _ => Error::NotEditable(String::new()),
+        };
+        return Err(ToolError::new(
+            kind,
+            format!(
+                "一处都没改，没有交出新文件。没改的 {} 处：{rejected_lines}",
+                out.rejected.len()
+            ),
+            e.hint(),
+            true,
+        ));
+    }
+    let (mut added, mut deleted) = (0, 0);
+    let labels: Vec<String> = out
+        .changed
+        .iter()
+        .map(|c| {
+            added += c.added;
+            deleted += usize::from(c.deleted);
+            what(&c.label, c.place)
+        })
+        .collect();
+    let shown: Vec<&str> = labels.iter().take(20).map(String::as_str).collect();
+    let mut text = format!(
+        "改好了「{name}」：改了 {} 段（{}{}）",
+        out.changed.len(),
+        shown.join("、"),
+        if labels.len() > 20 { "……" } else { "" }
+    );
+    if added > 0 {
+        let _ = write!(text, "，加了 {added} 段");
+    }
+    if deleted > 0 {
+        let _ = write!(text, "，删了 {deleted} 段");
+    }
+    text.push('。');
+    if !out.rejected.is_empty() {
+        let _ = write!(
+            text,
+            "\n没改的 {} 处（别的照改了）：{rejected_lines}\n要改这几处就换个写法再调一次（编号按新文件重新 word_read）。",
+            out.rejected.len()
+        );
+    }
+    text.push_str("\n核对过了：读回来只有这几段的字变了，引文、域、图片、表格结构和别的部件原样。直接改的，没写成 Word 的修订。新文件在附件里，存到哪由用户定。");
+    let mut data = serde_json::to_value(&out).map_err(|_| ToolError::of("internal"))?;
+    data["name"] = json!(name);
+    data["bytes"] = json!(out.bytes.len());
+    Ok(Output {
+        text,
+        data,
+        attachments: vec![Attachment {
+            filename: name,
+            mime_type: mime.into(),
+            content: AttachmentContent::Bytes(out.bytes),
+        }],
+        ..Output::default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::file_name;
+
+    #[test]
+    fn edited_files_keep_their_kind() {
+        use super::edited_name;
+        assert_eq!(edited_name(None, "a/论文.docx").0, "论文.docx");
+        assert_eq!(edited_name(Some("新"), "论文.docx").0, "新.docx");
+        let (n, mime) = edited_name(None, "/x/宏.DOCM");
+        assert_eq!(n, "宏.docm");
+        assert!(mime.contains("macroEnabled"));
+    }
 
     #[test]
     fn file_names_are_safe() {

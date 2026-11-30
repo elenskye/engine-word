@@ -162,8 +162,11 @@ pub struct Para {
     pub text: String,
     /// 纯文字（find、改的时候核对开头用）
     pub plain: String,
-    /// 不能改的原因
+    /// 不能改的原因（整段不能改）
     pub fixed: Option<&'static str>,
+    /// 段里不能动的几处（v0.3 Phase 5）：引文、交叉引用、题注编号这类段内的域和内容控件，里面的字要原样留着，
+    /// 别的字能改。整段不能改（`fixed`）时不列
+    pub locked: Vec<Locked>,
     /// 不能整段删掉的原因
     pub keep: Option<&'static str>,
     /// 段里还有的东西：图片、公式、文本框、「脚注 1」「批注 2」……
@@ -174,6 +177,15 @@ pub struct Para {
     pub about: Option<String>,
     /// 脚注、尾注、批注：在正文第几段（第一次引用、批注开头所在的段）；正文里没引用的是 None
     pub at: Option<usize>,
+}
+
+/// 段里不能动的一处
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Locked {
+    /// 引文、交叉引用、题注编号、超链接、日期、插件的域、域、内容控件
+    pub kind: &'static str,
+    /// 显示的字
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -527,15 +539,30 @@ pub(crate) fn field_kind(instr: &str) -> &'static str {
     }
 }
 
+/// 一段碰到的域：最要紧的那种，和是不是整段不能改
+#[derive(Clone, Copy, Debug)]
+struct FieldHere {
+    kind: &'static str,
+    /// 整段由 Word 或 Zotero 刷新的（目录、参考文献表、页码），或者域没在这一段里开始、收尾（跨段的）
+    whole: bool,
+}
+
+/// 整段不能改的域：结果由 Word 或 Zotero 整段刷新（站主 2026-11-30 定，`decisions/0006`）
+fn whole_kind(k: &str) -> bool {
+    matches!(k, "域（目录）" | "域（参考文献表）" | "域（页码）")
+}
+
 /// 每段碰到的域：段里开始、结束的，和从前面的段开始、还没结束的（参考文献表、目录的结果常跨好几段）。
 /// 只有到了结果部分（`separate` 之后）的域才带进下一段；域代码在段末还没完的（坏了的域）不往下带。
+/// 段内的引文、交叉引用这类（v0.3 Phase 5）不再整段不能改，`whole` 为假；跨段的、目录、参考文献表、页码整段不能改。
 /// `ps` 是同一个部件里按文档顺序的段落。
-fn fields(ps: &[Node]) -> HashMap<NodeId, &'static str> {
+fn fields(ps: &[Node]) -> HashMap<NodeId, FieldHere> {
     let mut instr: Vec<String> = Vec::new();
     let mut separated: Vec<bool> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
     let mut out = HashMap::new();
     for p in ps {
+        let carried = open.clone();
         let mut touched = open.clone();
         let own = p.descendants().skip(1).filter(|d| {
             d.is_element()
@@ -574,12 +601,26 @@ fn fields(ps: &[Node]) -> HashMap<NodeId, &'static str> {
                 _ => {}
             }
         }
+        let rank = |k: &&'static str| FIELD_KINDS.iter().position(|x| x == k);
         let kind = touched
             .iter()
             .map(|&i| field_kind(&instr[i]))
-            .min_by_key(|k| FIELD_KINDS.iter().position(|x| x == k));
+            .min_by_key(rank);
+        // 跨段的：从前面带进来的，或者到段末还没收尾的
+        let crossing = |i: &usize| carried.contains(i) || open.contains(i);
+        let whole = touched
+            .iter()
+            .filter(|i| crossing(i) || whole_kind(field_kind(&instr[**i])))
+            .map(|&i| field_kind(&instr[i]))
+            .min_by_key(rank);
         if let Some(k) = kind {
-            out.insert(p.id(), k);
+            out.insert(
+                p.id(),
+                FieldHere {
+                    kind: whole.unwrap_or(k),
+                    whole: whole.is_some(),
+                },
+            );
         }
         open.retain(|&i| separated[i]);
     }
@@ -603,13 +644,7 @@ fn keys_of(ps: &[Node]) -> HashMap<NodeId, String> {
         .collect()
 }
 
-fn paragraph(
-    p: Node,
-    styles: &Styles,
-    refs: &Refs,
-    view: View,
-    field: Option<&'static str>,
-) -> Para {
+fn paragraph(p: Node, styles: &Styles, refs: &Refs, view: View, field: Option<FieldHere>) -> Para {
     let ppr = child(p, "pPr");
     let mut list = Vec::new();
     let mut text_chars = 0;
@@ -634,7 +669,8 @@ fn paragraph(
     });
     let figure = has_w(&["drawing", "pict", "object"]);
     let textbox = has_w(&["txbxContent"]);
-    let in_sdt = p.ancestors().skip(1).any(|a| is(&a, "sdt")) || has_w(&["sdt"]);
+    // 段落在内容控件里（块级的）整段不能改；段里的内容控件（Pith 的引文这类）只锁里面的字
+    let in_sdt = p.ancestors().skip(1).any(|a| is(&a, "sdt"));
     let mut has: Vec<String> = Vec::new();
     let mut push = |s: String| {
         if !has.contains(&s) {
@@ -666,8 +702,8 @@ fn paragraph(
         .and_then(|pr| child(pr, "vMerge"))
         .is_some_and(|v| wval(v) != Some("restart"));
     let nested = p.ancestors().filter(|a| is(a, "tbl")).count() > 1;
-    let fixed = if let Some(f) = field {
-        Some(f)
+    let fixed = if let Some(f) = field.filter(|f| f.whole) {
+        Some(f.kind)
     } else if textbox || p.ancestors().skip(1).any(|a| is(&a, "txbxContent")) {
         Some("文本框")
     } else if in_sdt {
@@ -702,6 +738,14 @@ fn paragraph(
     } else {
         None
     };
+    let locked: Vec<Locked> = if fixed.is_none() && (field.is_some() || has_w(&["sdt"])) {
+        crate::edit::locked_of(p)
+            .into_iter()
+            .map(|(kind, text)| Locked { kind, text })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let heading = styles.heading(ppr);
     let kind = styles.list(ppr);
     let text = match view {
@@ -719,6 +763,7 @@ fn paragraph(
         text,
         plain,
         fixed,
+        locked,
         keep,
         has,
         copy: p
@@ -1200,6 +1245,7 @@ pub fn from_text(text: &str, opts: &ReadOptions) -> Result<Reading> {
                 text: line.clone(),
                 plain: line.clone(),
                 fixed: line.trim().is_empty().then_some("空段"),
+                locked: Vec::new(),
                 keep: None,
                 has: Vec::new(),
                 copy: false,
@@ -1248,6 +1294,39 @@ fn meta(p: &Para, with_place: bool) -> Vec<String> {
     }
     if let Some(a) = &p.about {
         m.push(a.clone());
+    }
+    // 不能动的几处，按种类：「引文不能改：（Campbell 等，1954）、（Niemi 等，1991）」
+    let mut kinds: Vec<&str> = Vec::new();
+    for l in &p.locked {
+        if !kinds.contains(&l.kind) {
+            kinds.push(l.kind);
+        }
+    }
+    for k in kinds {
+        let texts: Vec<String> = p
+            .locked
+            .iter()
+            .filter(|l| l.kind == k && !l.text.trim().is_empty())
+            .map(|l| snippet(&l.text, 30))
+            .collect();
+        let shown: Vec<&String> = texts.iter().take(5).collect();
+        let more = if texts.len() > 5 {
+            format!(" 等 {} 处", texts.len())
+        } else {
+            String::new()
+        };
+        if shown.is_empty() {
+            m.push(format!("{k}不能改"));
+        } else {
+            m.push(format!(
+                "{k}不能改：{}{more}",
+                shown
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join("、")
+            ));
+        }
     }
     match p.fixed {
         Some("空段") => m.push("空段".into()),
