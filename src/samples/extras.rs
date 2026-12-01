@@ -1,6 +1,7 @@
 //! v0.4 新补几样用的合成论文（引擎自己加的样本，不在 Pith 的对照里）：没有目录（要生成）、
 //! 几种写法的编号公式（Word 公式用空格顶到右边、图片公式带制表符和 SEQ 域编号、全角空格、计划排除的一个、
-//! 前后有字不算的一个）、带合计行的数据表格和紧跟的「注：」、不紧跟表格的「注：」、脚注。全部为虚构内容。
+//! 前后有字不算的一个；Phase 7 加：编号在下一段的（段落标记隐藏）、表格排的）、带合计行的数据表格和紧跟的
+//! 「注：」、不紧跟表格的「注：」、脚注。全部为虚构内容。
 
 use super::{build, cell, fld, p, r, sid};
 use crate::package::Package;
@@ -116,6 +117,23 @@ pub fn build_extras() -> Package {
         p(Some(H1), "", &r("2 结论")),
         p(Some(H2), "", &r("2.1 小结")),
         p(None, "", &r("正文第二段。")),
+        // 编号在下一段：公式段的段落标记隐藏（样式分隔符），制表位靠左、前面是空格
+        p(
+            None,
+            r#"<w:tabs><w:tab w:val="left" w:pos="3150"/></w:tabs><w:rPr><w:vanish/><w:specVanish/></w:rPr>"#,
+            &format!("{}{}<w:r><w:tab/></w:r>", r("    "), omath("z=x^2+y^2")),
+        ),
+        p(None, "", &r(" （2.1）")),
+        // 表格排的：没有边框的一行三格，公式那格首行缩进、编号那格靠左
+        format!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/></w:tblPr><w:tblGrid><w:gridCol w:w="2835"/><w:gridCol w:w="2835"/><w:gridCol w:w="2835"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="1666" w:type="pct"/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:tcW w:w="1667" w:type="pct"/></w:tcPr>{}</w:tc><w:tc><w:tcPr><w:tcW w:w="1667" w:type="pct"/></w:tcPr>{}</w:tc></w:tr></w:tbl>"#,
+            p(
+                None,
+                r#"<w:ind w:firstLine="420"/>"#,
+                &format!("{}<m:oMathPara>{}</m:oMathPara>", r("  "), omath("S=πr^2"))
+            ),
+            p(None, r#"<w:jc w:val="left"/>"#, &r("(2.2)"))
+        ),
         p(Some(H1), "", &r("致  谢")),
         p(None, "", &r("感谢所有人。")),
         sect.to_string(),

@@ -1,12 +1,15 @@
 //! 「只检查、不改」的项目：由这里的确定性代码统计（字数、个数、编号形式），不由模型数。
 //! 找不到要统计的地方（比如文档里没有「摘要」标题）时结果是「没找到」，交给人工核对，不猜。
 //!
-//! 从 Pith docx-engine 搬来（v0.4.0），行为不变。
+//! 从 Pith docx-engine 搬来（v0.4.0），行为不变。全文字数（v0.4 新加）另有和 Word 一字不差的算法：
+//! `run_in`（`wordcount`，Phase 7，`docs/decisions/0010`）。
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::Result;
 use crate::outline::{Outline, Para, snippet};
+use crate::package::Package;
 
 /// 能自动统计的检查项。规范里别的「只检查」要求列进报告，标明需人工核对。
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -328,6 +331,39 @@ fn total(o: &Outline, min: Option<f64>, max: Option<f64>) -> Outcome {
     }
 }
 
+/// 同 `run`，全文字数照 Word 的算法（`wordcount`：逐字看 run 上的提示、连自动编号），和 Word 一字不差；别的项和 `run` 一样
+pub fn run_in(
+    pkg: &Package,
+    o: &Outline,
+    kind: Kind,
+    min: Option<f64>,
+    max: Option<f64>,
+) -> Result<Outcome> {
+    if kind != Kind::WordCount {
+        return Ok(run(o, kind, min, max));
+    }
+    let (n, paras) = crate::wordcount::document(pkg)?;
+    if paras == 0 {
+        return Ok(Outcome {
+            kind,
+            ok: None,
+            value: "没找到".into(),
+            detail: "正文里没有字".into(),
+        });
+    }
+    Ok(Outcome {
+        kind,
+        ok: Some(in_range(n, min, max)),
+        value: format!("{n} 字"),
+        detail: format!(
+            "{}；正文和表格 {paras} 段（连自动编号；不含文本框、脚注尾注、页眉页脚），和 Word「字数统计」的算法一样",
+            range_text(min, max, "字")
+        ),
+    })
+}
+
+/// 只有 `Outline`（纯文字）时：全文字数按 `word_count` 估，和 Word 可能差几个字（破折号、带东亚提示的标点）；
+/// 要一字不差用 `run_in`
 pub fn run(o: &Outline, kind: Kind, min: Option<f64>, max: Option<f64>) -> Outcome {
     match kind {
         Kind::AbstractZhChars => abstract_zh(o, min, max),

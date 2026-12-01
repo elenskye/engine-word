@@ -190,11 +190,16 @@ fn equations_are_centered_and_numbers_pushed_right() {
     let o = outline::read(&before).unwrap();
     let (after, rep) = run(&before, &spec, &plan);
     let st = rep.structure.as_ref().unwrap();
-    let want: Vec<usize> = ["（1.1）", "1.2", "(1.3)"]
+    // 编号在下一段的、表格排的（Phase 7）：记的是公式那一段
+    let (hidden, table) = (para_of(&o, "（2.1）") - 1, para_of(&o, "(2.2)") - 1);
+    let mut want: Vec<usize> = ["（1.1）", "1.2", "(1.3)"]
         .iter()
         .map(|n| para_of(&o, n))
         .collect();
+    want.extend([hidden, table]);
     assert_eq!(st.equations, want);
+    assert_eq!(st.equations_hidden, [hidden]);
+    assert_eq!(st.equations_table, [table]);
     assert_eq!(st.equations_skipped, vec![para_of(&o, "（1.4）")]);
     let t = texts(&after);
     let got: Vec<&str> = t
@@ -202,17 +207,36 @@ fn equations_are_centered_and_numbers_pushed_right() {
         .filter(|(_, x)| x.starts_with("\t\t"))
         .map(|(_, x)| x.as_str())
         .collect();
-    assert_eq!(got, ["\t\t（1.1）", "\t\t(1.2)", "\t\t(1.3)"]);
+    // 编号在下一段的：公式段只剩「⇥公式⇥」，编号段的空白删掉
+    assert_eq!(got, ["\t\t（1.1）", "\t\t(1.2)", "\t\t(1.3)", "\t\t"]);
+    // （目录插了段落，排好的文件里按字找）
+    let k = t.iter().position(|(_, x)| x == "（2.1）").expect("编号段");
+    assert_eq!(t[k - 1].1, "\t\t");
+    // 表格排的：公式那格的空白删掉，字不变
+    let k = t.iter().position(|(_, x)| x == "(2.2)").expect("编号那格");
+    assert_eq!(t[k - 1].1, "");
     // 排除的、前后有字的不动
     assert!(t.iter().any(|(_, x)| x == "    （1.4）"));
     assert!(t.iter().any(|(_, x)| x == "设 ，则（1.5）"));
-    // A4、左右 2.5 cm、装订线 1 cm：版心 11906 − 1417 − 1417 − 567 = 8505
+    // A4、左右 2.5 cm、装订线 1 cm：版心 11906 − 1417 − 1417 − 567 = 8505；编号在下一段的公式段、编号段都写
+    // （只有 vanish 时 Word 用编号段的排法，带 specVanish 时用公式段的）
     let doc = after.get_str("word/document.xml").unwrap();
     assert_eq!(
         doc.matches(r#"<w:tab w:val="center" w:pos="4252"/><w:tab w:val="right" w:pos="8505"/>"#)
             .count(),
-        3
+        5
     );
+    assert!(!doc.contains(r#"w:pos="3150""#), "原来靠左的制表位换掉了");
+    let at = doc.find("<m:oMathPara>").unwrap();
+    let ppr = &doc[doc[..at].rfind("<w:pPr>").unwrap()..at];
+    assert!(
+        ppr.contains(r#"w:firstLine="0""#) && ppr.contains(r#"<w:jc w:val="center"/>"#),
+        "{ppr}"
+    );
+    let at = doc.find("(2.2)").unwrap();
+    let ppr = &doc[doc[..at].rfind("<w:pPr>").unwrap()..at];
+    assert!(ppr.contains(r#"<w:jc w:val="right"/>"#), "{ppr}");
+    assert_clean(&before, &after, &spec, &plan);
 }
 
 #[test]
@@ -410,6 +434,59 @@ fn verifier_catches_broken_toc_and_equations() {
     let jc = doc[..at].rfind(r#"<w:jc w:val="left"/>"#).unwrap();
     let mut d = doc.clone();
     d.replace_range(jc..jc + 20, r#"<w:jc w:val="center"/>"#);
+    let mut pkg = after.clone();
+    pkg.set("word/document.xml", d.into_bytes());
+    assert_eq!(
+        failed(&before, &read(pkg), &spec, &plan).1,
+        ["编号公式：公式居中、编号靠右"]
+    );
+    // 编号在下一段的：段落标记不再隐藏
+    let bad = broken(&after, "<w:vanish/><w:specVanish/>", "");
+    assert!(
+        failed(&before, &bad, &spec, &plan)
+            .1
+            .contains(&"编号公式：公式居中、编号靠右".to_string())
+    );
+    // 编号在下一段的：编号段的制表位没了（只有 vanish 时 Word 用编号段的排法）
+    let at = doc.find(">（2.1）<").unwrap();
+    let tabs = doc[..at].rfind("<w:tabs>").unwrap();
+    let end = tabs + doc[tabs..].find("</w:tabs>").unwrap() + "</w:tabs>".len();
+    let mut d = doc.clone();
+    d.replace_range(tabs..end, "");
+    let mut pkg = after.clone();
+    pkg.set("word/document.xml", d.into_bytes());
+    assert_eq!(
+        failed(&before, &read(pkg), &spec, &plan).1,
+        ["编号公式：公式居中、编号靠右"]
+    );
+    // 编号在下一段的：编号前面又有空白
+    let bad = broken(&after, ">（2.1）<", "> （2.1）<");
+    assert_eq!(
+        failed(&before, &bad, &spec, &plan).1,
+        ["编号公式：公式居中、编号靠右"]
+    );
+    // 表格排的：编号那格不靠右
+    let at = doc.find("(2.2)").unwrap();
+    let jc = doc[..at].rfind(r#"<w:jc w:val="right"/>"#).unwrap();
+    let mut d = doc.clone();
+    d.replace_range(
+        jc..jc + r#"<w:jc w:val="right"/>"#.len(),
+        r#"<w:jc w:val="left"/>"#,
+    );
+    let mut pkg = after.clone();
+    pkg.set("word/document.xml", d.into_bytes());
+    assert_eq!(
+        failed(&before, &read(pkg), &spec, &plan).1,
+        ["编号公式：公式居中、编号靠右"]
+    );
+    // 表格排的：公式那格又缩进了
+    let at = doc.find("<m:oMathPara>").unwrap();
+    let ind = doc[..at].rfind(r#"w:firstLine="0""#).unwrap();
+    let mut d = doc.clone();
+    d.replace_range(
+        ind..ind + r#"w:firstLine="0""#.len(),
+        r#"w:firstLine="420""#,
+    );
     let mut pkg = after.clone();
     pkg.set("word/document.xml", d.into_bytes());
     assert_eq!(

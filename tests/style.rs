@@ -156,6 +156,47 @@ fn page_size_orientation_and_margins_on_every_section() {
         "{x}"
     );
     assert!(out.checks.iter().all(|c| c.ok));
+    // 页边距跟着纸转（和 Word 一样：上←右、右←下、下←左、左←上），转回来又是原样
+    let margins = |x: &str| -> Vec<(String, String)> {
+        let at = x.find("<w:pgMar ").unwrap();
+        let tag = &x[at..at + x[at..].find("/>").unwrap()];
+        ["top", "right", "bottom", "left"]
+            .iter()
+            .map(|k| {
+                let a = tag.find(&format!(" w:{k}=\"")).unwrap() + k.len() + 5;
+                (
+                    k.to_string(),
+                    tag[a..a + tag[a..].find('"').unwrap()].to_string(),
+                )
+            })
+            .collect()
+    };
+    let before = margins(
+        &Package::read(&style::apply(&d, &[], Some(&page)).unwrap().bytes)
+            .unwrap()
+            .get_str("word/document.xml")
+            .unwrap(),
+    );
+    let turned = margins(&x);
+    let get = |m: &[(String, String)], k: &str| m.iter().find(|(a, _)| a == k).unwrap().1.clone();
+    for (k, from) in [
+        ("top", "right"),
+        ("right", "bottom"),
+        ("bottom", "left"),
+        ("left", "top"),
+    ] {
+        assert_eq!(get(&turned, k), get(&before, from), "{k}");
+    }
+    assert!(out.checks.iter().any(|c| c.item.contains("跟着转") && c.ok));
+    let port: PageSet = serde_json::from_str(r#"{ "orientation": "portrait" }"#).unwrap();
+    let back = style::apply(&Document::open(&out.bytes).unwrap(), &[], Some(&port)).unwrap();
+    let back = margins(
+        &Package::read(&back.bytes)
+            .unwrap()
+            .get_str("word/document.xml")
+            .unwrap(),
+    );
+    assert_eq!(back, before);
 }
 
 #[test]

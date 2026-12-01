@@ -1033,7 +1033,7 @@ fn word_check(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<
     let mut list = Vec::new();
     for (kind, min, max) in items {
         ctx.cancel.check()?;
-        let out = checks::run(&o, kind, min, max);
+        let out = checks::run_in(doc.package(), &o, kind, min, max).map_err(tool_error)?;
         // 数个数的几项没给范围时只报数，不打勾（图表按章编号不要范围）
         let judged = kind == Kind::CaptionByChapter || min.is_some() || max.is_some();
         let mark = match out.ok {

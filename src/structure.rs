@@ -291,6 +291,12 @@ pub struct StructReport {
     /// 公式居中、编号靠右的段（排版前的段落编号；v0.4 新加）
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub equations: Vec<usize>,
+    /// 其中编号在下一段的（段落标记隐藏；公式段的编号，v0.4 Phase 7）
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub equations_hidden: Vec<usize>,
+    /// 其中表格排的（公式那格的段落编号，v0.4 Phase 7）
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub equations_table: Vec<usize>,
     /// 计划里说不排的编号公式
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub equations_skipped: Vec<usize>,

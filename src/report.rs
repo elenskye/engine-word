@@ -190,6 +190,18 @@ pub fn markdown(rep: Option<&Report>, problems: &[Problem], checks: &[Check]) ->
                     "- 编号公式：第 {} 段公式居中、编号靠右（加居中、靠右两个制表位，公式前后、编号前后的空白换成制表符）\n",
                     list(&st.equations)
                 ));
+                if !st.equations_hidden.is_empty() {
+                    s.push_str(&format!(
+                        "  - 其中第 {} 段的编号在下一段（段落标记隐藏，Word 里显示成一行）：制表位写在公式段，编号段只删了空白\n",
+                        list(&st.equations_hidden)
+                    ));
+                }
+                if !st.equations_table.is_empty() {
+                    s.push_str(&format!(
+                        "  - 其中第 {} 段是表格排的：公式那格居中、编号那格靠右\n",
+                        list(&st.equations_table)
+                    ));
+                }
             }
             if !st.four_line.is_empty() {
                 s.push_str(&format!(

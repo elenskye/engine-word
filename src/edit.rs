@@ -1101,7 +1101,8 @@ fn parse_para(s: &str) -> NewPara {
         let n = s.chars().take_while(|c| *c == '#').count();
         if (1..=9).contains(&n) && s[n..].starts_with(' ') {
             heading = n as u8;
-            rest = s[n..].trim_start();
+            // 只去掉标记后的空格：标题开头的分页符、换行（读出来是「# \n标题」）要留着
+            rest = s[n..].trim_start_matches(' ');
         }
     } else if let Some(r) = s.strip_prefix("- ") {
         list = Some(ListKind::Bullet);
@@ -2195,6 +2196,10 @@ mod tests {
         assert_eq!(p.chars.iter().map(|c| c.0).collect::<String>(), "标题 粗*");
         assert!(p.chars[3].1.b && !p.chars[4].1.b);
         assert_eq!(parse_para("\\# 不是标题").heading, 0);
+        // 标题开头的分页符留着（v0.4 Phase 7，公开模板里找到的）
+        let p = parse_para("# \nAbstract");
+        assert_eq!(p.heading, 1);
+        assert_eq!(p.chars.first().map(|c| c.0), Some('\n'));
         assert_eq!(parse_para("1. 一").list, Some(ListKind::Number));
         assert_eq!(parse_new(&[], "a\n\n\n\nb", true).len(), 2);
         assert_eq!(parse_new(&['x', '\n', '\n'], "a\n\nb", true).len(), 1);

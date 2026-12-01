@@ -1,14 +1,20 @@
-//! 公式编号（v0.4.0 Phase 5，`docs/decisions/0011`）：规范要求「公式居中、编号靠右」（`structure.equation_numbers`）时，
-//! 单独一行的公式后面带「（3.5）」这类编号的段，加居中、靠右两个制表位，公式居中、编号靠到行最右。
+//! 公式编号（v0.4.0 Phase 5、7，`docs/decisions/0011`）：规范要求「公式居中、编号靠右」（`structure.equation_numbers`）时，
+//! 单独一行的公式后面带「（3.5）」这类编号的，排成公式居中、编号靠到行最右。
 //!
-//! - 认哪些段：正文里（不在表格、文本框里）的一段，看得见的只有：公式（Word 公式、MathType 这类嵌入对象、图片），
-//!   后面跟括号里的编号（「（3.5）」「(2-1)」「（公式 4.1）」，编号可以是域），中间、前后只隔着空白。
-//!   独立公式段（`m:oMathPara`，Word 自己排）、编号在下一段的（隐藏段落标记）、表格排的都不算。计划能排除个别段。
-//!   书签、批注的起止和批注标记不算看得见的东西。
-//! - 改什么（站主 2026-12-01 定）：公式前面、公式和编号之间、编号后面的空白（空格、全角空格、原来的制表符）删掉，
-//!   换成两个制表符；别的字一个不动，公式本身不动。段落上直接写：居中、靠右两个制表位（按这一节的版心宽度算，
-//!   样式自带的别的制表位清掉）、左对齐、缩进都是 0。
-//! - 认段落的办法排版器和核对器共用（`targets`，按排版前的文档）；改得对不对由 `verify_structure` 另外核对。
+//! - 认三种排法（`Kind`）。编号是括号里的「（3.5）」「(2-1)」「（公式 4.1）」，可以是域；书签、批注的起止和批注标记
+//!   不算看得见的东西；计划能排除个别段（`layout.skip_equations`，写公式那一段的编号）。
+//!   - **同一段**（`Inline`）：正文里（不在表格、文本框里）的一段，只有公式（Word 公式、MathType 这类嵌入对象、图片）
+//!     和后面的编号，中间、前后只隔着空白。独立公式段（`m:oMathPara`，Word 自己排）不算。
+//!   - **编号在下一段**（`Hidden`，Phase 7）：公式段的段落标记隐藏（样式分隔符，`vanish` / `specVanish`），只有公式；
+//!     下一段只有编号。Word 把两段显示成一行；这一行的制表位、对齐在带 `specVanish` 时看公式那一段，只有 `vanish`
+//!     时看编号那一段（2026-12-01 在 Word 里试过），所以两段都写。
+//!   - **表格排的**（`Table`，Phase 7）：最外层表格的一行里，一格只有公式（独立公式也算）、
+//!     一格只有编号，别的格空着。
+//! - 改什么（站主 2026-12-01 定）：公式、编号前后的空白（空格、全角空格、原来的制表符）删掉，别的字一个不动，
+//!   公式本身不动。同一段的：公式前面、公式和编号之间各一个制表符，段落上直接写居中、靠右两个制表位（按这一节的
+//!   版心宽度算，样式自带的别的制表位清掉）、左对齐、缩进都是 0。编号在下一段的：公式段照这样写（制表符在公式前后），
+//!   编号段删空白、段落上写同样的制表位、对齐、缩进。表格排的：公式那格的段居中、编号那格的段靠右，缩进都是 0。
+//! - 认段落的办法排版器和核对器共用（`targets`，按排版前的文档）；改得对不对由 `verify_extras` 另外核对。
 
 use regex::Regex;
 use roxmltree::{Document, Node as RNode};
@@ -24,7 +30,7 @@ use crate::{NS_M, NS_W, Result};
 /// 编号：括号里的（可带「式」「公式」）数字，如 （3.5）、(2-1)、（公式4.17)、（A.1）
 pub fn number_re() -> Regex {
     Regex::new(
-        r"^[（(]\s*(?:公?式\s*)?(?:[A-Za-z]\s*[.．\-－–—]?\s*)?\d+(?:\s*[.．\-－–—]\s*\d+)*\s*[a-z]?\s*[)）]$",
+        r"^[（(]\s*(?:公?式\s*)?(?:[A-Za-z]\s*[.．\-－–—‑]?\s*)?\d+(?:\s*[.．\-－–—‑]\s*\d+)*\s*[a-z]?\s*[)）]$",
     )
         .expect("正则")
 }
@@ -34,19 +40,35 @@ pub fn is_blank(c: char) -> bool {
     c.is_whitespace() || c == '\u{3000}'
 }
 
-/// 一个编号公式段
+/// 编号公式的排法
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// 公式和编号在同一段
+    Inline,
+    /// 公式段的段落标记隐藏，编号在下一段（两段显示成一行）
+    Hidden,
+    /// 表格排的：一格公式、一格编号
+    Table,
+}
+
+/// 一个编号公式
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
-    /// 段落编号（排版前的）
+    /// 公式所在的段落编号（排版前的）
     pub paragraph: usize,
     /// 编号（去掉前后空白）
     pub number: String,
+    pub kind: Kind,
+    /// 编号所在的段落编号（同一段的就是 `paragraph`）
+    pub number_para: usize,
 }
 
 /// 段落里的一样东西
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
     Formula,
+    /// 独立公式（`m:oMathPara`）：只在表格排的那一格里算公式
+    Display,
     Text(String),
     Tab,
     /// 段落里有别的看得见的东西（换行、符号、脚注引用……）：不是编号公式段
@@ -71,6 +93,7 @@ pub fn tokens(p: RNode) -> Vec<Tok> {
                 | "commentRangeStart" | "commentRangeEnd",
             ) => {}
             (NS_M, "oMath") => out.push(Tok::Formula),
+            (NS_M, "oMathPara") => out.push(Tok::Display),
             (NS_W, "fldSimple") => {
                 for r in c.children().filter(|r| is(r, NS_W, "r")) {
                     run_tokens(r, &mut out, &mut depth, &mut in_code);
@@ -112,11 +135,16 @@ fn run_tokens(r: RNode, out: &mut Vec<Tok>, depth: &mut usize, in_code: &mut Vec
             }
             "t" => {}
             "tab" => out.push(Tok::Tab),
+            // 不间断连字符（「（1‑1）」这类编号里有）
+            "noBreakHyphen" => out.push(Tok::Text(NB_HYPHEN.into())),
             "object" | "drawing" | "pict" => out.push(Tok::Formula),
             _ => out.push(Tok::Other),
         }
     }
 }
+
+/// `w:noBreakHyphen` 显示的字
+pub const NB_HYPHEN: &str = "\u{2011}";
 
 fn blank_tok(t: &Tok) -> bool {
     match t {
@@ -130,7 +158,7 @@ fn blank_tok(t: &Tok) -> bool {
 pub fn number_of(toks: &[Tok]) -> Option<String> {
     let first = toks.iter().position(|t| *t == Tok::Formula)?;
     let last = toks.iter().rposition(|t| *t == Tok::Formula)?;
-    if toks.contains(&Tok::Other)
+    if toks.iter().any(|t| matches!(t, Tok::Other | Tok::Display))
         || !toks[..first].iter().all(blank_tok)
         || !toks[first..=last]
             .iter()
@@ -150,35 +178,135 @@ pub fn number_of(toks: &[Tok]) -> Option<String> {
     (number_re().is_match(&number) && !number.contains('\t')).then_some(number)
 }
 
-/// 规范要排编号公式时，这份文档（排版前的）里要排哪些段、计划里说不排的有哪些。排版器和核对器共用。
+/// 只有公式（和空白）。`display`：独立公式也算
+pub fn formula_only(toks: &[Tok], display: bool) -> bool {
+    let formula = |t: &Tok| *t == Tok::Formula || (display && *t == Tok::Display);
+    toks.iter().any(formula) && toks.iter().all(|t| formula(t) || blank_tok(t))
+}
+
+/// 只有编号（和空白）：交回编号
+pub fn number_only(toks: &[Tok]) -> Option<String> {
+    let mut all = String::new();
+    for t in toks {
+        match t {
+            Tok::Text(s) => all.push_str(s),
+            Tok::Tab => all.push('\t'),
+            _ => return None,
+        }
+    }
+    let number = all.trim_matches(is_blank).to_string();
+    (number_re().is_match(&number) && !number.contains('\t')).then_some(number)
+}
+
+/// 段落标记隐藏（`pPr/rPr/vanish`）：Word 把它和下一段显示成一段
+pub fn hidden_mark(p: RNode) -> bool {
+    p.children()
+        .find(|c| is(c, NS_W, "pPr"))
+        .and_then(|pp| pp.children().find(|c| is(c, NS_W, "rPr")))
+        .and_then(|r| r.children().find(|c| is(c, NS_W, "vanish")))
+        .is_some_and(|v| !matches!(v.attribute((NS_W, "val")), Some("0" | "false" | "off")))
+}
+
+/// 表格的一行是不是「一格公式、一格编号、别的空着」：交回公式段、编号段、编号
+fn table_row<'a, 'i>(tr: RNode<'a, 'i>) -> Option<(RNode<'a, 'i>, RNode<'a, 'i>, String)> {
+    let (mut formula, mut number) = (None, None);
+    for tc in tr.children().filter(|c| is(c, NS_W, "tc")) {
+        // 格子里只认段落（嵌套表格、内容控件这类不认）
+        if tc
+            .children()
+            .filter(|c| c.is_element())
+            .any(|c| !is(&c, NS_W, "tcPr") && !is(&c, NS_W, "p"))
+        {
+            return None;
+        }
+        let filled: Vec<(RNode, Vec<Tok>)> = tc
+            .children()
+            .filter(|c| is(c, NS_W, "p"))
+            .map(|p| (p, tokens(p)))
+            .filter(|(_, t)| !t.iter().all(blank_tok))
+            .collect();
+        match filled.as_slice() {
+            [] => {}
+            [(p, t)] if formula.is_none() && formula_only(t, true) => formula = Some(*p),
+            [(p, t)] if number.is_none() => number = Some((*p, number_only(t)?)),
+            _ => return None,
+        }
+    }
+    let (n, s) = number?;
+    Some((formula?, n, s))
+}
+
+/// 规范要排编号公式时，这份文档（排版前的）里要排哪些、计划里说不排的有哪些（公式段的编号）。排版器和核对器共用。
 pub fn targets(pkg: &Package, plan: &Plan, o: &Outline) -> Result<(Vec<Target>, Vec<usize>)> {
     let xml = pkg.get_str("word/document.xml")?;
     let doc = crate::verify::parse(&xml)?;
     let Some(body) = doc.descendants().find(|n| is(n, NS_W, "body")) else {
         return Ok((Vec::new(), Vec::new()));
     };
-    let (mut yes, mut skipped) = (Vec::new(), Vec::new());
-    for (i, p) in body.descendants().filter(|n| is(n, NS_W, "p")).enumerate() {
-        let n = i + 1;
-        let Some(info) = o.paragraphs.get(i) else {
-            break;
-        };
-        if info.in_table || info.in_textbox || plan.is_protected(info.section) {
+    let paras: Vec<RNode> = body.descendants().filter(|n| is(n, NS_W, "p")).collect();
+    let free = |i: usize| {
+        o.paragraphs
+            .get(i)
+            .is_some_and(|x| !x.in_textbox && !plan.is_protected(x.section))
+    };
+    let in_table = |i: usize| o.paragraphs.get(i).is_some_and(|x| x.in_table);
+    let mut found = Vec::new();
+    for (i, p) in paras.iter().enumerate() {
+        if !free(i) || in_table(i) {
             continue;
         }
-        let Some(number) = number_of(&tokens(p)) else {
-            continue;
-        };
-        if plan.layout.skip_equations.contains(&n) {
-            skipped.push(n);
-        } else {
-            yes.push(Target {
+        let n = i + 1;
+        let toks = tokens(*p);
+        if let Some(number) = number_of(&toks) {
+            found.push(Target {
                 paragraph: n,
                 number,
+                kind: Kind::Inline,
+                number_para: n,
+            });
+        } else if hidden_mark(*p)
+            && formula_only(&toks, false)
+            && let Some(q) = paras.get(i + 1)
+            && free(i + 1)
+            && !in_table(i + 1)
+            && !hidden_mark(*q)
+            && let Some(number) = number_only(&tokens(*q))
+        {
+            found.push(Target {
+                paragraph: n,
+                number,
+                kind: Kind::Hidden,
+                number_para: n + 1,
             });
         }
     }
-    Ok((yes, skipped))
+    let index: std::collections::HashMap<_, usize> = paras
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.id(), i + 1))
+        .collect();
+    for tr in body.descendants().filter(|n| is(n, NS_W, "tr")) {
+        if tr.ancestors().filter(|a| is(a, NS_W, "tbl")).count() != 1 {
+            continue;
+        }
+        let Some((f, q, number)) = table_row(tr) else {
+            continue;
+        };
+        let (fi, qi) = (index[&f.id()], index[&q.id()]);
+        if free(fi - 1) && free(qi - 1) {
+            found.push(Target {
+                paragraph: fi,
+                number,
+                kind: Kind::Table,
+                number_para: qi,
+            });
+        }
+    }
+    found.sort_by_key(|t| t.paragraph);
+    let (skipped, yes): (Vec<Target>, Vec<Target>) = found
+        .into_iter()
+        .partition(|t| plan.layout.skip_equations.contains(&t.paragraph));
+    Ok((yes, skipped.into_iter().map(|t| t.paragraph).collect()))
 }
 
 /// 样式（连同它基于的）自带的制表位：要在段落上清掉，不然第一个制表符跳不到居中的位置
@@ -247,6 +375,10 @@ fn el_tokens(p: &El, w: &str, m: &str) -> Vec<(Tok, Loc)> {
             out.push((Tok::Formula, loc(None)));
             continue;
         }
+        if c.prefix() == m && c.local() == "oMathPara" {
+            out.push((Tok::Display, loc(None)));
+            continue;
+        }
         if c.prefix() != w {
             out.push((Tok::Other, loc(None)));
             continue;
@@ -284,6 +416,7 @@ fn el_tokens(p: &El, w: &str, m: &str) -> Vec<(Tok, Loc)> {
                         }
                         "t" => {}
                         "tab" => out.push((Tok::Tab, loc(Some(j)))),
+                        "noBreakHyphen" => out.push((Tok::Text(NB_HYPHEN.into()), loc(Some(j)))),
                         "object" | "drawing" | "pict" => out.push((Tok::Formula, loc(Some(j)))),
                         _ => out.push((Tok::Other, loc(Some(j)))),
                     }
@@ -328,27 +461,54 @@ fn set_text(t: &mut El, text: &str) {
     t.children = vec![Node::Raw(escape_text(text))];
 }
 
-/// 改一段：删掉空白、加两个制表符。交回 false 表示这段和认的时候对不上（没改）。
-fn retab(p: &mut El, w: &str, m: &str) -> bool {
+/// 一段该是什么样子
+#[derive(Clone, Copy, Debug)]
+enum Want {
+    /// 公式 + 编号（同一段的）
+    Inline,
+    /// 只有公式；`display`：独立公式也算（表格里）
+    Formula { display: bool },
+    /// 只有编号
+    Number,
+}
+
+fn fits(only: &[Tok], want: Want) -> bool {
+    match want {
+        Want::Inline => number_of(only).is_some(),
+        Want::Formula { display } => formula_only(only, display),
+        Want::Number => number_only(only).is_some(),
+    }
+}
+
+/// 这一段是不是 `want` 那样（改之前先看，几段要一起改的不会只改一半）
+fn fits_el(p: &El, w: &str, m: &str, want: Want) -> bool {
+    let only: Vec<Tok> = el_tokens(p, w, m).into_iter().map(|(t, _)| t).collect();
+    fits(&only, want)
+}
+
+/// 改一段：公式、编号前后的空白删掉；`tabs` 时公式前后各加一个制表符。交回 false 表示这段和认的时候对不上（没改）。
+fn tidy(p: &mut El, w: &str, m: &str, want: Want, tabs: bool) -> bool {
     let toks = el_tokens(p, w, m);
     let only: Vec<Tok> = toks.iter().map(|(t, _)| t.clone()).collect();
-    if number_of(&only).is_none() {
+    if !fits(&only, want) {
         return false;
     }
-    let first = only.iter().position(|t| *t == Tok::Formula).expect("公式");
-    let last = only.iter().rposition(|t| *t == Tok::Formula).expect("公式");
-    // 编号头尾在哪一样东西里
-    let num_first = (last + 1..only.len())
-        .find(|i| matches!(&only[*i], Tok::Text(s) if !s.chars().all(is_blank)))
-        .expect("编号");
-    let num_last = (last + 1..only.len())
-        .rfind(|i| matches!(&only[*i], Tok::Text(s) if !s.chars().all(is_blank)))
-        .expect("编号");
-    // 从后往前删，位置不乱：编号后面的空白、编号前后的空白、公式和编号之间的、公式前面的
+    let formula = |t: &Tok| matches!(t, Tok::Formula | Tok::Display);
+    let first = only.iter().position(formula);
+    let last = only.iter().rposition(formula);
+    let after = last.map_or(0, |l| l + 1);
+    let filled = |i: &usize| matches!(&only[*i], Tok::Text(s) if !s.chars().all(is_blank));
+    // 编号头尾在哪一样东西里（只有公式的段没有）
+    let num_first = (after..only.len()).find(filled);
+    let num_last = (after..only.len()).rfind(filled);
+    let (Some(start), Some(end)) = (first.or(num_first), num_last.or(last)) else {
+        return false;
+    };
+    // 从后往前删，位置不乱：头尾的空白、公式和编号之间的
     let mut removals: Vec<Loc> = Vec::new();
     for (i, (t, loc)) in toks.iter().enumerate().rev() {
-        let gap = i < first || (i > last && i < num_first) || i > num_last;
-        if !gap {
+        let between = matches!((last, num_first), (Some(l), Some(nf)) if i > l && i < nf);
+        if !(i < start || i > end || between) {
             continue;
         }
         match t {
@@ -358,27 +518,30 @@ fn retab(p: &mut El, w: &str, m: &str) -> bool {
         }
     }
     // 编号那几样自己头尾的空白
-    for (i, trim_start) in [(num_last, false), (num_first, true)] {
-        let (Tok::Text(s), loc) = &toks[i] else {
-            continue;
-        };
-        if loc.inner.is_none() {
-            continue; // 简单域里的不动（编号前后的空白在外面已经删了）
-        }
-        let new = if trim_start {
-            s.trim_start_matches(is_blank)
-        } else {
-            s.trim_end_matches(is_blank)
-        };
-        let new = if num_first == num_last {
-            new.trim_matches(is_blank)
-        } else {
-            new
-        };
-        if new != s
-            && let Some(t) = el_at(p, *loc)
-        {
-            set_text(t, new);
+    if let (Some(nf), Some(nl)) = (num_first, num_last) {
+        for (i, trim_start) in [(nl, false), (nf, true)] {
+            let (Tok::Text(s), loc) = &toks[i] else {
+                continue;
+            };
+            if loc.inner.is_none() {
+                continue; // 简单域里的不动（编号前后的空白在外面已经删了）
+            }
+            let new = if trim_start {
+                s.trim_start_matches(is_blank)
+            } else {
+                s.trim_end_matches(is_blank)
+            };
+            let new = if nf == nl {
+                new.trim_matches(is_blank)
+            } else {
+                new
+            };
+            if new != s
+                && let Some(t) = el_at(p, *loc)
+                && t.local() == "t"
+            {
+                set_text(t, new);
+            }
         }
     }
     let mut emptied = Vec::new();
@@ -398,16 +561,13 @@ fn retab(p: &mut El, w: &str, m: &str) -> bool {
     for i in emptied.into_iter().rev() {
         p.children.remove(i);
     }
+    if !tabs || first.is_none() {
+        return true;
+    }
     // 加制表符：公式后面、公式前面（先后面，前面的位置不变）
     let toks = el_tokens(p, w, m);
-    let first = toks
-        .iter()
-        .position(|(t, _)| *t == Tok::Formula)
-        .expect("公式");
-    let last = toks
-        .iter()
-        .rposition(|(t, _)| *t == Tok::Formula)
-        .expect("公式");
+    let first = toks.iter().position(|(t, _)| formula(t)).expect("公式");
+    let last = toks.iter().rposition(|(t, _)| formula(t)).expect("公式");
     let tab_run = || {
         let mut r = El::new(q(w, "r"));
         r.children.push(Node::El(El::new(q(w, "tab"))));
@@ -425,6 +585,29 @@ fn retab(p: &mut El, w: &str, m: &str) -> bool {
         }
     }
     true
+}
+
+/// 缩进全写成 0
+fn zero_indent(ppr: &mut El, w: &str) {
+    let mut ind = El::new(q(w, "ind"));
+    for k in [
+        "left",
+        "leftChars",
+        "right",
+        "rightChars",
+        "firstLine",
+        "firstLineChars",
+    ] {
+        ind.set_attr(&q(w, k), "0");
+    }
+    ppr.put_child(ind, w, P_ORDER);
+}
+
+/// 表格里的一格：居中（公式）或靠右（编号），缩进 0
+fn set_cell(p: &mut El, w: &str, jc: &str) {
+    let ppr = p.ensure_child(&q(w, "pPr"), w, &["pPr"]);
+    zero_indent(ppr, w);
+    ppr.put_child(El::new(q(w, "jc")).with_attr(&q(w, "val"), jc), w, P_ORDER);
 }
 
 /// 段落上直接写：居中、靠右两个制表位（样式自带的别的清掉）、左对齐、缩进 0
@@ -448,18 +631,7 @@ fn set_layout(p: &mut El, w: &str, width: i64, clear: &[i64]) {
         ));
     }
     ppr.put_child(tabs, w, P_ORDER);
-    let mut ind = El::new(q(w, "ind"));
-    for k in [
-        "left",
-        "leftChars",
-        "right",
-        "rightChars",
-        "firstLine",
-        "firstLineChars",
-    ] {
-        ind.set_attr(&q(w, k), "0");
-    }
-    ppr.put_child(ind, w, P_ORDER);
+    zero_indent(ppr, w);
     ppr.put_child(
         El::new(q(w, "jc")).with_attr(&q(w, "val"), "left"),
         w,
@@ -480,7 +652,7 @@ pub(crate) fn apply(
     rep.equations_skipped = skipped;
     if list.is_empty() {
         rep.notes
-            .push("规范要排编号公式，文档里没找到「公式 + 括号里的编号」单独一行的段".into());
+            .push("规范要排编号公式，文档里没找到「公式 + 括号里的编号」单独一行的段、编号在下一段的、表格排的".into());
         return Ok(());
     }
     let sx = pkg.get_str("word/styles.xml").unwrap_or_default();
@@ -495,21 +667,68 @@ pub(crate) fn apply(
     let paths = para_paths(body, w);
     for t in list {
         let path = &paths[t.paragraph - 1];
-        let width = width_at(body, w, path[0]);
-        let sid = at(body, path)
-            .and_then(|p| p.child(&q(w, "pPr")))
-            .and_then(|pp| pp.child(&pstyle))
-            .and_then(|s| s.attr(&q(w, "val")))
-            .map(String::from)
-            .or(default.clone());
-        let clear = sdoc
-            .as_ref()
-            .map(|d| style_tabs(d, sid.as_deref()))
-            .unwrap_or_default();
-        let p = at_mut(body, path).expect("段落");
-        if retab(p, w, &m) {
-            set_layout(p, w, width, &clear);
+        let qpath = &paths[t.number_para - 1];
+        let done = match t.kind {
+            Kind::Inline | Kind::Hidden => {
+                let width = width_at(body, w, path[0]);
+                // 段落样式自带的制表位（要清掉的）
+                let clear_of = |body: &El, path: &[usize]| {
+                    let sid = at(body, path)
+                        .and_then(|p| p.child(&q(w, "pPr")))
+                        .and_then(|pp| pp.child(&pstyle))
+                        .and_then(|s| s.attr(&q(w, "val")))
+                        .map(String::from)
+                        .or(default.clone());
+                    sdoc.as_ref()
+                        .map(|d| style_tabs(d, sid.as_deref()))
+                        .unwrap_or_default()
+                };
+                let clear = clear_of(body, path);
+                let want = if t.kind == Kind::Inline {
+                    Want::Inline
+                } else {
+                    Want::Formula { display: false }
+                };
+                let ready = at(body, path).is_some_and(|p| fits_el(p, w, &m, want))
+                    && (t.kind == Kind::Inline
+                        || at(body, qpath).is_some_and(|p| fits_el(p, w, &m, Want::Number)));
+                if ready {
+                    if t.kind == Kind::Hidden {
+                        // 两段显示成一行：只有 vanish 时 Word 用编号段的制表位、对齐，带 specVanish 时用公式段的
+                        // （2026-12-01 在 Word 里试过），所以两段都写
+                        let clear_q = clear_of(body, qpath);
+                        let q = at_mut(body, qpath).expect("段落");
+                        tidy(q, w, &m, Want::Number, false);
+                        set_layout(q, w, width, &clear_q);
+                    }
+                    let p = at_mut(body, path).expect("段落");
+                    tidy(p, w, &m, want, true);
+                    set_layout(p, w, width, &clear);
+                }
+                ready
+            }
+            Kind::Table => {
+                let want = Want::Formula { display: true };
+                let ready = at(body, path).is_some_and(|p| fits_el(p, w, &m, want))
+                    && at(body, qpath).is_some_and(|p| fits_el(p, w, &m, Want::Number));
+                if ready {
+                    let p = at_mut(body, path).expect("段落");
+                    tidy(p, w, &m, want, false);
+                    set_cell(p, w, "center");
+                    let p = at_mut(body, qpath).expect("段落");
+                    tidy(p, w, &m, Want::Number, false);
+                    set_cell(p, w, "right");
+                }
+                ready
+            }
+        };
+        if done {
             rep.equations.push(t.paragraph);
+            match t.kind {
+                Kind::Inline => {}
+                Kind::Hidden => rep.equations_hidden.push(t.paragraph),
+                Kind::Table => rep.equations_table.push(t.paragraph),
+            }
         } else {
             rep.notes
                 .push(format!("第 {} 段像编号公式，但拆不开，没有动", t.paragraph));
@@ -533,6 +752,7 @@ mod tests {
             "(A.1)",
             "（式 2.3）",
             "(12)",
+            "（1\u{2011}1）",
         ] {
             assert!(re.is_match(ok), "{ok}");
         }
@@ -560,5 +780,18 @@ mod tests {
         assert_eq!(number_of(&[t("设"), Formula, t("（4.8）")]), None);
         assert_eq!(number_of(&[Formula, t("（4.8）"), Other]), None);
         assert_eq!(number_of(&[t("（4.8）")]), None);
+        assert_eq!(number_of(&[Display, t("（4.8）")]), None);
+        // 编号在下一段、表格排的
+        assert!(formula_only(&[Tab, Formula, Tab], false));
+        assert!(!formula_only(&[Display], false));
+        assert!(formula_only(&[t(" "), Display], true));
+        assert!(!formula_only(&[Formula, t("和")], true));
+        assert!(!formula_only(&[t("  ")], true));
+        assert_eq!(
+            number_only(&[t(" "), t("（"), t("2.1"), t("）")]),
+            Some("（2.1）".into())
+        );
+        assert_eq!(number_only(&[Formula, t("(2.1)")]), None);
+        assert_eq!(number_only(&[t("见式（2.1）")]), None);
     }
 }

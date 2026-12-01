@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use roxmltree::{Document, Node};
 
-use crate::equations::{self, Target};
+use crate::equations::{self, Kind, Target};
 use crate::outline;
 use crate::package::Package;
 use crate::plan::Plan;
@@ -268,8 +268,10 @@ pub(crate) fn expect(
     if st.equation_numbers == Some(true) {
         let (list, _) = equations::targets(before, plan, &outline::read(before)?)?;
         for t in &list {
-            ex.before.squash.insert(t.paragraph);
-            ex.after.squash.insert(ex.map(t.paragraph));
+            for n in [t.paragraph, t.number_para] {
+                ex.before.squash.insert(n);
+                ex.after.squash.insert(ex.map(n));
+            }
         }
         ex.equations = list;
     }
@@ -599,31 +601,99 @@ fn visible(p: Node) -> String {
             },
             "t" if !code.last().copied().unwrap_or(false) => out.push_str(n.text().unwrap_or("")),
             "tab" if n.parent().is_some_and(|r| is(&r, "r")) => out.push('\t'),
+            "noBreakHyphen" => out.push_str(equations::NB_HYPHEN),
             _ => {}
         }
     }
     out
 }
 
+/// 公式段的字：`tail` 是最后一个公式后面应有的（同一段的是「⇥编号」，编号在下一段的是「⇥」，表格里的是空的）；
+/// `tab_before`：第一个公式前面是不是一个制表符
+fn formula_text(p: Node, tab_before: bool, tail: &str) -> Option<String> {
+    let seen = visible(p);
+    let head = if tab_before { "\t\u{FFFC}" } else { "\u{FFFC}" };
+    let ok = seen.starts_with(head)
+        && seen
+            .rfind('\u{FFFC}')
+            .is_some_and(|i| seen[i + '\u{FFFC}'.len_utf8()..] == *tail);
+    (!ok).then(|| {
+        format!(
+            "排出来是「{}」，应是「{}公式{}」",
+            seen.replace('\t', "⇥").replace('\u{FFFC}', "公式"),
+            if tab_before { "⇥" } else { "" },
+            tail.replace('\t', "⇥")
+        )
+    })
+}
+
+fn zero_indent(ppr: Option<Node>) -> bool {
+    let ind = ppr.and_then(|pp| child(pp, "ind"));
+    let zero = |k: &str| ind.and_then(|i| wattr(i, k)).is_some_and(|v| v == "0");
+    let none = |k: &str| ind.is_some_and(|i| wattr(i, k).is_none_or(|v| v == "0"));
+    zero("left")
+        && zero("firstLine")
+        && none("hanging")
+        && none("hangingChars")
+        && none("firstLineChars")
+        && none("leftChars")
+}
+
+/// 表格里的一格：字对、对齐对、缩进 0
+fn cell_problem(p: Node, number: Option<&str>) -> Option<String> {
+    let (text, want) = match number {
+        Some(n) => {
+            let seen = visible(p);
+            (
+                (seen != n)
+                    .then(|| format!("编号那格是「{}」，应是「{n}」", seen.replace('\t', "⇥"))),
+                "right",
+            )
+        }
+        None => (formula_text(p, false, ""), "center"),
+    };
+    if text.is_some() {
+        return text;
+    }
+    let ppr = child(p, "pPr");
+    let jc = ppr
+        .and_then(|pp| child(pp, "jc"))
+        .and_then(|j| wattr(j, "val"));
+    let ok = match want {
+        "right" => matches!(jc, Some("right" | "end")),
+        _ => jc == Some("center"),
+    };
+    if !ok {
+        return Some(format!(
+            "{}那格对齐是 {}，应是{}",
+            if number.is_some() { "编号" } else { "公式" },
+            jc.unwrap_or("（随样式）"),
+            if want == "right" { "靠右" } else { "居中" }
+        ));
+    }
+    (!zero_indent(ppr)).then(|| "缩进没有清成 0".into())
+}
+
 fn equation_problem(
     p: Node,
-    number: &str,
+    tail: &str,
     styles: Option<&Document>,
     default: Option<&str>,
 ) -> Option<String> {
-    let seen = visible(p);
-    let ok_text = seen.starts_with("\t\u{FFFC}")
-        && seen
-            .rfind('\u{FFFC}')
-            .is_some_and(|i| seen[i + '\u{FFFC}'.len_utf8()..] == format!("\t{number}"));
-    if !ok_text {
-        return Some(format!(
-            "排出来是「{}」，应是「⇥公式⇥{number}」",
-            seen.replace('\t', "⇥").replace('\u{FFFC}', "公式")
-        ));
+    if let Some(bad) = formula_text(p, true, tail) {
+        return Some(bad);
     }
+    layout_problem(p, width_of(p), styles, default)
+}
+
+/// 居中、靠右两个制表位（版心宽度）、样式的制表位清掉、左对齐、缩进 0
+fn layout_problem(
+    p: Node,
+    width: i64,
+    styles: Option<&Document>,
+    default: Option<&str>,
+) -> Option<String> {
     let ppr = child(p, "pPr");
-    let width = width_of(p);
     let tabs: Vec<(String, i64)> = ppr
         .and_then(|pp| child(pp, "tabs"))
         .map(|t| {
@@ -663,19 +733,7 @@ fn equation_problem(
     if !matches!(jc, Some("left" | "start")) {
         return Some(format!("对齐是 {}，应是左对齐", jc.unwrap_or("（随样式）")));
     }
-    let ind = ppr.and_then(|pp| child(pp, "ind"));
-    let zero = |k: &str| ind.and_then(|i| wattr(i, k)).is_some_and(|v| v == "0");
-    let none = |k: &str| ind.is_some_and(|i| wattr(i, k).is_none_or(|v| v == "0"));
-    if !(zero("left")
-        && zero("firstLine")
-        && none("hanging")
-        && none("hangingChars")
-        && none("firstLineChars")
-        && none("leftChars"))
-    {
-        return Some("缩进没有清成 0".into());
-    }
-    None
+    (!zero_indent(ppr)).then(|| "缩进没有清成 0".into())
 }
 
 fn equation_checks(after: &Package, ex: &Expect, out: &mut Vec<Check>) -> Result<()> {
@@ -690,10 +748,36 @@ fn equation_checks(after: &Package, ex: &Expect, out: &mut Vec<Check>) -> Result
     let default = sdoc.as_ref().and_then(equations::default_style);
     let mut bad = Vec::new();
     for t in &ex.equations {
-        let n = ex.map(t.paragraph);
-        let p = match paras.get(n - 1) {
-            Some(p) => equation_problem(*p, &t.number, sdoc.as_ref(), default.as_deref()),
-            None => Some("排版后找不到这一段".into()),
+        let (n, k) = (ex.map(t.paragraph), ex.map(t.number_para));
+        let (Some(p), Some(np)) = (paras.get(n - 1), paras.get(k - 1)) else {
+            bad.push(format!(
+                "第 {} 段{}：排版后找不到这一段",
+                t.paragraph, t.number
+            ));
+            continue;
+        };
+        let (sd, df) = (sdoc.as_ref(), default.as_deref());
+        let p = match t.kind {
+            Kind::Inline => equation_problem(*p, &format!("\t{}", t.number), sd, df),
+            Kind::Hidden => equation_problem(*p, "\t", sd, df)
+                .or_else(|| {
+                    (!equations::hidden_mark(*p)).then(|| "公式段的段落标记不再隐藏".into())
+                })
+                .or_else(|| {
+                    let seen = visible(*np);
+                    (seen != t.number).then(|| {
+                        format!(
+                            "编号段是「{}」，应是「{}」",
+                            seen.replace('\t', "⇥"),
+                            t.number
+                        )
+                    })
+                })
+                .or_else(|| {
+                    // 只有 vanish 时 Word 用编号段的排法：编号段也要同样的制表位
+                    layout_problem(*np, width_of(*p), sd, df).map(|x| format!("编号段：{x}"))
+                }),
+            Kind::Table => cell_problem(*p, None).or_else(|| cell_problem(*np, Some(&t.number))),
         };
         if let Some(p) = p {
             bad.push(format!("第 {} 段{}：{p}", t.paragraph, t.number));
@@ -709,10 +793,23 @@ fn equation_checks(after: &Package, ex: &Expect, out: &mut Vec<Check>) -> Result
                 bad.iter().take(3).cloned().collect::<Vec<_>>().join("；")
             )
         }),
-        format!(
-            "{} 段（居中、靠右两个制表位，编号前后的空白换成了制表符）",
-            ex.equations.len()
-        ),
+        {
+            let of = |k: Kind| ex.equations.iter().filter(|t| t.kind == k).count();
+            let mut parts = vec![format!(
+                "{} 处（居中、靠右两个制表位，编号前后的空白换成了制表符",
+                ex.equations.len()
+            )];
+            if of(Kind::Hidden) > 0 {
+                parts.push(format!("编号在下一段的 {} 处", of(Kind::Hidden)));
+            }
+            if of(Kind::Table) > 0 {
+                parts.push(format!(
+                    "表格排的 {} 处：公式那格居中、编号那格靠右",
+                    of(Kind::Table)
+                ));
+            }
+            parts.join("；") + "）"
+        },
     );
     Ok(())
 }

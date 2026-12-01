@@ -2,27 +2,21 @@
 
 Peck、Pith、Pomelo 共用的 Word 引擎（Rust 库 + 给 Agent 的工具包 + 命令行）。App 把 .docx 交进来，拿回带编号的正文、找到的位置、生成或改好的新文件；Word 处理只维护这一份，界面、文件权限、业务数据各 App 自己管。
 
-> **v0.3.0「生成与润色」**已发：在 v0.2.0「底子与读」（按段落编号读、`find`、结构摘要、独立核对、旧格式只读文字）上，加了中性文档和 Markdown → .docx（`create`、`neutral::from_markdown`、工具 `word_create`）和润色写回（`edit::apply`、工具 `word_edit`：只改不同的字；正文、表格格子、脚注尾注、页眉页脚；带引文的段改引文以外的字）；每段带稳定编号 `key`。接口的变化见 `CHANGELOG.md`，下一版见 `ROADMAP.md`。
+现在是 **v0.4.0「排版与样式」**（各版的接口变化见 `CHANGELOG.md`，下一版见 `ROADMAP.md`）：
 
-## 要做到的
+- **读、找**：段落、样式、表格、脚注、页眉页脚、批注按段落编号读，带格式标记和稳定编号 `key`；`word_find` 交回段落编号、所在容器、段内位置；.doc、.rtf、.odt、Pages 只读文字。
+- **生成**：中性文档或 Markdown → 真样式、真列表、真目录的 .docx（`word_create`）。
+- **润色写回**：只改不同的字，格式原样，别的逐字节不变；直接改，不写修订（`word_edit`）。
+- **排版**：按规范排版（Pith 的排版原样搬来，逐字节一样），加目录、编号公式、四线表、表注、脚注分隔线（`word_format`）；改样式和页面（`word_style`）；只检查的项，全文字数和 Word 一字不差（`word_check`）。改文件前都用另一个解析器独立核对。
+- **v0.5 还要做**：批注、表格增删行列、图片、公式读成 LaTeX、页图。
 
-- **读**：段落、样式、表格、脚注、分节，按段落编号给模型，带格式标记；结构摘要。
-- **找**：`word_find`，一个词或一句话，交回段落编号、在正文、表格格子还是脚注里、段内第几个字、前后文。
-- **生成**：一份中性文档（或 Markdown）→ 真样式、真列表、真目录的 .docx。
-- **润色写回**：只改不同的字，格式原样，别的逐字节不变；直接改，不写修订。
-- **排版**：改样式和页面；按规范排版（分区、页眉页码、三线表、脚注编号）；写出前独立核对。
-- **1.0 之前还有**：批注、表格增删行列、图片、公式读成 LaTeX、页图（借 Word 导出 PDF）。
-- 旧格式（.doc、Pages）只读文字。
-
-Word 插件和引文留在 Pith。设计见 `docs/design.md`。
+Word 插件和引文留在 Pith。设计见 `docs/design.md`，接线见 `docs/toolkit.md`。
 
 ## App 怎么引用
 
-钉 tag：
-
 ```toml
 [dependencies]
-engine-word = { git = "https://github.com/elenskye/engine-word", tag = "v0.3.0" }
+engine-word = { git = "https://github.com/elenskye/engine-word", tag = "v0.4.0" }
 ```
 
 ## 开发
@@ -37,7 +31,7 @@ engine-word = { git = "https://github.com/elenskye/engine-word", tag = "v0.3.0" 
 cargo run --example make_samples --features samples
 ```
 
-命令行（engine-core 的骨架，交回 JSON；接线见 `docs/toolkit.md`）：
+命令行（交回 JSON；改文件的工具加 `--out <目录>` 写出；更多例子见 `docs/toolkit.md`）：
 
 ```bash
 cargo run --bin engine-word -- tools
@@ -47,42 +41,32 @@ cargo run --bin engine-word -- tools
 cargo run --bin engine-word -- call word_read '{"file":"论文.docx"}'
 ```
 
-```bash
-cargo run --bin engine-word -- call word_find '{"file":"论文.docx","query":"政治效能感"}'
-```
-
-改文件的工具把新文件作附件交回，`--out` 写进一个目录（不改原文件）：
-
-```bash
-cargo run --bin engine-word -- call word_edit '{"file":"论文.docx","edits":[{"para":12,"starts_with":"政治效能感","text":"……"}]}' --out local/tmp
-```
-
-```bash
-cargo run --bin engine-word -- call word_create '{"markdown":"# 周报\n\n本周做完了知识库。"}' --out local/tmp
-```
-
-只看给模型的文字（不要 JSON）：
+只看给模型的文字：
 
 ```bash
 cargo run --example read -- <文件.docx> [从第几段起] [最多几段]
 ```
 
-真实副本的批量核对（只在本机，副本和对照放 `local/`，不进 Git；会开 Pages 导出 `local/pages/` 里的文稿）：
+## 本机核对（不进 Git、默认不跑）
+
+真实副本、公开样本和对照放 `local/`（`local/public/SOURCES.md` 写了公开样本的来源）。读、写回、find：
 
 ```bash
-ENGINE_WORD_REAL=local cargo test --release --test real -- --ignored --nocapture
+ENGINE_WORD_REAL=local cargo test --release --features samples --test real -- --ignored --nocapture
 ```
 
-润色写回的真实副本核对（每段原样写回、随机改几处）：
+`real` 里分几项（加测试名只跑一项）：`real_files`（读、原样写回、find）、`real_format`（排版和 Pith 逐字节一样）、`real_tools`（三个排版工具）、`real_extras`（新补五样）、`real_word_count`（全文字数和 Word 一样；Word 数的值由 `python3 -I local/checks/word_counts.py <文件>` 借本机 Word 数）。
+
+润色写回（每段原样写回、随机改几处）：
 
 ```bash
 ENGINE_WORD_REAL=local cargo test --release --features samples --test edit -- --ignored --nocapture
 ```
 
-借本机的 Word 打开生成、改过的文件（Mac，`tests/word_app.rs`）：
+借本机的 Word 打开生成、改过、排过的文件，更新目录、导出 PDF（Mac；Word 沙盒只认已经授权过的几个路径，见 `tests/word_app.rs`）：
 
 ```bash
-ENGINE_WORD_REAL=local cargo test --features samples --test word_app -- --ignored --nocapture
+ENGINE_WORD_REAL=local cargo test --features samples --test word_app -- --ignored --nocapture --test-threads=1
 ```
 
 规则见 `CLAUDE.md`（Codex 读 `AGENTS.md`，是同一份）。

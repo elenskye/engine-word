@@ -1,64 +1,56 @@
 # HANDOFF
 
-更新：2026-12-01 · v0.4.0 Phase 5「目录、公式编号」、Phase 6「四线表、表注、脚注分隔线」完成 · 本机 Claude（从 Pith 的会话来，Pith `CLAUDE.md` 规则 10）
+更新：2026-12-01 · **v0.4.0「排版与样式」发版**（tag `v0.4.0`，本机打的、等推）· 本机 Claude（从 Pith 的会话来，Pith `CLAUDE.md` 规则 10）
 
 > 准则（2026-12-01，总仓库 `docs/decisions/0017`，见 `CLAUDE.md`「二」「三」）：引擎的会话能直接改用到它的 App；所有引用统一钉最新 tag；v1.0.0 只是完全体的标志，不冻结。
 
 ## 现在在哪
 
-- v0.4.0「排版与样式」在做（计划见 `ROADMAP.md`）：Phase 1–6 完成，**停在这里等站主说「进入下一期」开 Phase 7**（收尾：全量核对、文档、打 tag）。还没有 App 钉 engine-word，这一版中间不发 tag。
+- v0.4.0 发了：Phase 1–7 都完成（每期做了什么见 `ROADMAP.md`「v0.4.0」，接口变化见 `CHANGELOG.md`）。还没有 App 钉 engine-word（v0.6 接 Pith）。
+- 下一版 **v0.5.0「批注、表格、图片、公式、页图」**：开工前把 `ROADMAP.md` 的大纲细化成 Phase 表，站主看过再做。
 
-## 这一轮（站主说 5、6 一起做，各自 commit）
+## Phase 7 做了什么
 
-站主定的（提问）：新生成的目录加「目  录」标题、另起一页；编号公式前后的空白换成制表符；排了目录自动打开「打开时更新域」；表格和「注：」之间只隔着空段也算紧跟。全部取舍在 `docs/decisions/0011`。
+站主在提问里定的：find 横线的 Bug 当轮在 engine-core 修、所有引擎和 App 改钉；做编号公式的另两种写法；全文字数和 Word 一字不差；三家 App 的正式版站主在别的会话里和小改动一起装。取舍见 `docs/decisions/0010`–`0012`。
 
-### Phase 5 目录、公式编号（`6ade57a`）
-
-- `src/toc.rs`：有目录的按现在的标题更新条目，没有的在计划 `layout.toc_at` 那一段前面生成（`TOC \o "1-N" \h \z \u`，标题用「TOC Heading」样式）；条目带跳到标题的链接（标题上的 `_Toc` 书签，原来有就用）、页码域留空、打开时更新域。认域代码的 `\o "a-b"`、`\t "样式,级别"`（「标题 1」认成 heading 1）、`\u`，认「域从目录标题段末尾开始」的写法（公开样本里很常见）。
-- `src/equations.rs`：正文里「公式（Word 公式、MathType 这类对象、图片）+ 括号编号」单独一行的段，删掉前后的空白换成两个制表符，段落上写居中、靠右制表位（版心宽度）、左对齐、缩进 0；书签、批注标记不算字。计划 `layout.skip_equations` 能排除。
-- `src/verify_extras.rs`：独立核对（保真时目录那几段不比、新书签不算、编号公式段不看空白；目录的位置、域代码、条目和标题一条条对、链接和页码域、更新域；公式每段只剩「⇥公式⇥编号」和制表位）。目录插删段落以后，分区、受保护段落、段前分页按挪过的编号对（`Plan::shifted`、`check_protected_mapped`、`check_page_breaks_mapped`）。
-- 规范 `toc` 能分级写（数组，旧的一个对象照收）、`structure.toc`、`structure.equation_numbers`；计划 `layout.toc_at`、`layout.skip_equations`。
-
-### Phase 6 四线表、表注、脚注分隔线（这一笔）
-
-- 四线表：`structure.four_line_tables`（要和三线表一起开），最后一行第一格是「合计」「总计」……（计划 `layout.total_labels` 能换）的，合计行上面加 0.75 磅的线；`verify_structure::check_table` 多核对一种。
-- 表注：规范 `table_note`，新建样式 RL Table Note；`src/table_notes.rs` 认紧跟表格（只隔空段也算）的「注：」「Note:」段套样式；不紧跟的、计划认成别的样式的列进报告。
-- 脚注分隔线：`structure.footnote_separator`（`length_cm` 或 `length_ratio`、`width_pt`）：去掉 Word 自己画的线，分隔符那段改成下边框，线长用右缩进定；接续分隔线不动。
-- 改的文件（两期合计）：`src/{toc,equations,table_notes,verify_extras}.rs`、`src/samples/extras.rs`（新）、`src/{spec,plan,structure,format,verify,verify_structure,report,samples,lib}.rs`、`tools/schemas/format-{spec,plan}.json`、`tools/word_format.json`（说明、两个例子）、`tests/extras.rs`（新，14 个）、`tests/{schemas,real,word_app}.rs`、`docs/{design,toolkit}.md`、`docs/decisions/0011`（新）、`ROADMAP.md`、`HANDOFF.md`。
-
-### 测试材料（站主让联网找的）
-
-- `local/public/`（不进 Git）：12 份公开的 .docx——各校论文模板（江西财经大学、南京航空航天大学、中国科学院大学、北京科技大学、中国矿业大学、华中科技大学本科、重庆交通大学、四川大学、南开大学、苏州大学）和两份公开的学位论文（华中科技大学 2016 硕士、北航 2013 硕士），来源、大小、许可、里面有什么写在 `local/public/SOURCES.md`。带「（3.5）」式编号公式的有 8 份（制表符、空格、STYLEREF+SEQ 域编号、MathType / AxMath 对象），带「合计」行表格的 3 份，带紧跟表格「注：」的 2 份。两份学位论文没写许可，只在本机测、不提交。
-- 没找到的：「总计」「Total」结尾的表格；图片排的编号公式。
+- **find 的两处老问题**（`decisions/0012`）：中国科学院大学模板是测试拿文本框的兼容副本截句（引擎对，测试改了）；南开模板「-MM—YYYY-MM」是 engine-core 归一化的 Bug，engine-core 出 `v0.5.1` 修了，本引擎钉它。
+- **编号公式的另两种写法**（`src/equations.rs`、`verify_extras.rs`，`decisions/0011`「Phase 7」）：编号在下一段（段落标记隐藏；Word 里这一行的制表位带 `specVanish` 时看公式段、只有 `vanish` 时看编号段，在 Word 里试过，两段都写）、表格排的（公式那格居中、编号那格靠右）。编号里的不间断连字符也认了。
+- **全文字数和 Word 一字不差**（新模块 `src/wordcount.rs`，`checks::run_in`，`decisions/0010`）：借本机 Word 一格格试出规矩（东亚提示、破折号当空白、`--`、Times New Roman 东亚字体、自动编号、公式、MACROBUTTON、只有分页符的编号段……），摘要字数照旧用 Pith 的算法。
+- **两个 Bug**：润色时标题段以分页符开头会被拒绝（`edit.rs` 认标题标记时连换行一起去掉）；`word_style` 改方向时页边距跟着纸转（照 Word）。
+- **文档精简**：`docs/design.md` 去掉各版的过程（270 → 约 150 行），`ROADMAP.md` v0.4 收成表，README 重写，`CHANGELOG.md` v0.4.0，`docs/toolkit.md`、工具说明（`word_check`、`word_format`、`word_style`）。
+- 改的文件：`src/{wordcount,samples/wordcount}.rs`（新）、`src/{equations,verify_extras,structure,report,checks,tools,style,edit,lib,samples}.rs`、`src/samples/extras.rs`、`tests/{wordcount}.rs`（新）、`tests/{extras,real,style}.rs`、`tools/{word_check,word_format,word_style}.json`、`Cargo.toml`、`Cargo.lock`、`docs/decisions/{0010,0011}`、`docs/decisions/0012`（新）、`docs/{design,toolkit}.md`、README、CHANGELOG、ROADMAP、HANDOFF。
 
 ## 测试
 
 - `./scripts/check.sh`：**通过**（fmt、两种配置的 test 和 clippy）。
-- 合成样本：`cargo test --features samples --test extras`：14 个全过（目录生成、更新、改级数、公式、跑两遍一样、没位置报告不猜、受保护 / 过期位置拒绝、四线表表注分隔线、空段隔开的表注、计划换合计字 / 计划规则优先、错的规范不收；两组「逐项改坏查得出」）。`tests/schemas.rs`、`tests/tools.rs`（两个新例子）照过。
-- 规范没写新补五样时：`format_baseline` 样本 10 个、`ENGINE_WORD_REAL=local cargo test --features samples --test real real_format -- --ignored` 真实副本 10 个用例和 Pith 逐字节一样。
-- 新补五样的真实验收：`ENGINE_WORD_REAL=local cargo test --features samples --test real real_extras -- --ignored --nocapture`：14 个全过（保真全过、规范核对全符合）。两份论文按带新补五样的重庆大学规范排（`local/real-thesis/w4/cqu-v04.spec.json`，目录各级照 C7）：完整稿在「1引言」前新生成目录（24 条、加书签 24），终稿更新目录（26 条）；两份的 2 个表注都排上（终稿那两个隔着空段）；分隔线版心 1/4。公开样本：目录全部更新（10–94 条），编号公式 32 段，四线表 3 个（CUMT、JUFE、NUAA 的「合计」表），表注 7 段，13 份有脚注的分隔线都改了。
-- Word（`cargo test --features samples --test word_app word_updates_tocs -- --ignored --nocapture`，经已授权的五个路径，不弹授权）：打开、更新每个目录、导出 PDF（`local/runs/v0.4.0/word-check/extras/`）。Phase 5、Phase 6 排出的各 16 份（合成 2 + 论文 2 + 公开 12）全部打得开、目录更新得了、导得出 PDF，不弹授权（Phase 5 的 PDF 在 `extras-phase5/`，Phase 6 的在 `extras/`）。看了 JUFE 第 12 页：顶线、底线粗，栏目线、合计线细，「注：」照表注样子。这条测试又加了第三份合成样本（四线表、表注、分隔线），下次跑就有。
-- 目录页码（`python3 -I local/checks/toc_pages.py <PDF 文件夹>`，看 Word 更新后的目录每条页码和标题所在页的页码）：重庆大学终稿 26 条对上 25 条（没对上的是「目 录」标题自己那一条，在目录页上），完整稿 24 条对上 22 条（另两条是封面上的论文题名，封面没有页码）；公开样本 NUAA 36/36、四川大学 43/43、重庆交通 10/10、北科大 60/62、合成样本 7/7。没对上的都看过，是核对脚本认不准（页眉里重复的章名、手打点线的公式被当成目录行、标题和目录在同一页），不是目录错。看了 JUFE 第 13 页：三个公式（Word 公式和 AxMath 对象）居中、编号靠右。
+- 真实副本全量核对（`ENGINE_WORD_REAL=local`，命令见 README）：
+  - `real_files`：87 份（.docx 44 份，含 12 份公开样本）全过：认得出、原样写回、读、分页读、稳定编号、find 在原处找到。
+  - `real_format`：10 个用例和 Pith 逐字节一样；`real_tools` 三个工具照过；`real_extras` 14 个用例保真全过、规范核对全符合（编号公式：重庆交通 4 处（下一段 1、表格 2）、华中科大硕士 5 处（下一段 4）、北科大 1 处（下一段））。
+  - 润色写回（`--test edit`）：44 份，原样写回 21676 段、随机改 1342 段（带引文的 166、表格格子 690、脚注尾注 12、页眉页脚 93），不过 0 处。
+  - `real_word_count`：41 份（两份论文原稿、Pith 排过的 26 份、Pages 导出的 1 份、12 份公开样本）和 Word 自己数的一字不差（Word 的数在 `local/checks/word-counts.json`，`local/checks/word_counts.py` 借 Word 数）。合成样本：规矩样本 23 段逐段、6 份合成样本整份都和 Word 一样（`tests/wordcount.rs`，进 Git）。
+- Word（`--test word_app`，经已授权的五个路径，不弹授权）：七组全过：样本 5、v0.3 换过来的 12、改过的 3、用论文读出的 Markdown 生成的 4、排过的 13、改样式的 9、新补几样（更新目录、导出 PDF）17。第一次整组跑时 Word 在一份 715 段的大文件上卡了 300 秒，之后几份连着报「没有活动文档」；Word 空闲后逐组重跑全过，是 Word 自己卡住，不是文件的问题。
+- 在 PDF 里看了编号公式：重庆交通（编号在下一段 1 处、表格排的 2 处）、华中科大硕士、北科大都是公式居中、编号靠右（`local/runs/v0.4.0/word-check/extras/`）。北科大那一处第一版还靠左（只有 `vanish`，Word 用编号段的排法），改成两段都写以后对了（`decisions/0011`）。
 
 ## 未完成与已知问题
 
-- 读和找的老问题（v0.2，公开样本揭出来的，不是这两期的代码）：`real_files` 在 `local/public/` 的两份上不过——中国科学院大学模板文本框里的段落 `word_read` 编第 45 段、`word_find` 报第 44 段；南开的查询「-MM—YYYY-MM」（从半个词开头、带破折号）找不到。真实论文副本照旧全过。Phase 7 全量核对时先修。
-- 编号公式不认的写法：编号在下一段（隐藏段落标记，华中科大、北科大、重庆交通都有）、表格排的、手打点线的（南开）、两个公式中间有字的。这几种原样不动，报告里只说找到了几段。
-- 目录：一份文档里有几个正文目录只更新第一个；简单域（fldSimple）的目录、中间夹表格或分节符的目录不更新（报告里说，核对里「目录」几项不符合）。带自动编号的标题，目录里的编号要 Word 更新域后才有。
-- 四线表的合计线 0.75 磅（和栏目线一样），规范里不能改；脚注的接续分隔线不动。
-- JUFE 模板页眉的「Error! Use the Home tab…」是它自己的页眉域 `STYLEREF "标题 1"`（中文样式名，英文 Word 认不出），排版前后页眉部件逐字节一样，不是排版造成的。
-- 照旧：`word_style` 改方向时不旋转页边距；全文字数和 Word 差几个字。
+- 编号公式不认：两个公式中间有字的、手打点线的（南开）。原样不动，报告里说找到了几段。
+- 目录：一份文档里有几个正文目录只更新第一个；简单域的目录、中间夹表格或分节符的目录不更新（报告里说）。带自动编号的标题，目录里的编号要 Word 更新域后才有。
+- 四线表的合计线 0.75 磅，规范里不能改；脚注的接续分隔线不动。
+- 摘要字数照旧是 Pith 的算法，和 Word 可能差几个（带东亚提示的标点、破折号）；v0.6 接 Pith 时可以一起换成 `wordcount`。
+- 排好的文件开着「打开时更新域」，Word 打开时先更新目录、填页码，那时的字数比文件里多（目录的页码），`real_word_count` 不拿它们比。
+- JUFE 模板页眉的「Error! Use the Home tab…」是它自己的页眉域（中文样式名），和排版无关。
 
 ## 等你
 
-- **看一眼、说「进入下一期」**开 Phase 7（收尾：真实副本全量核对含公开样本、修上面两处读和找的老问题、CHANGELOG、文档、打 tag `v0.4.0`）。
-- **可选**：在 Word 里看 `local/runs/v0.4.0/extras/cqu-v04-draft.docx`（完整稿生成的目录）、`cqu-v04-final.docx`（终稿更新的目录、表注），打开时 Word 会问一次「更新域」，点「是」；`public-jufe_master.docx` 看公式编号和四线表。用户验收清单在 `ROADMAP.md`。
-- **push**（被用的先推；之前几轮没推的一起）：
+- **push**（先推被用的）：engine-core `v0.5.1` 已推。现在推这几个（顺序不要紧，都只依赖 engine-core）：
 
   ```bash
-  cd ~/Documents/GitHub/personal-engine-studio/engine-word && git push origin main --tags
+  cd ~/Documents/GitHub/personal-engine-studio/engine-word && git push origin main && git push origin v0.4.0
   ```
+
+  engine-pdf、engine-web、engine-txt、engine-excel 的 push 写在各自的 `HANDOFF.md`；推了以后三家 App 换回钉 tag（见各 App 的 `HANDOFF.md`）。
+- **可选**：用户验收清单（`ROADMAP.md`）里 v0.4.0 那一条：在 Word 里看排好的论文和公开样本。
 
 ## 下一轮
 
-Phase 7「收尾」：`real_files` 加上公开样本后先修 `word_find` 那两处（文本框段落的编号、半个词开头的查询），再全量跑一遍（读、写回、润色、排版对照、`real_extras`、Word），写 `CHANGELOG.md`（新字段、新模块、App 升级要改什么）、README、`docs/toolkit.md`，打 tag `v0.4.0`、`clean.sh --release`。
+v0.5.0：把「批注、表格、图片、公式、页图」细化成 Phase 表（工具清单草案在 `docs/design.md` §1），站主看过再做。页图要不要直接依赖 engine-pdf 在那一版定（`design.md` §11）。

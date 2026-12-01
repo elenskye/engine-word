@@ -30,6 +30,11 @@
 //! 排出的文件存到 `local/runs/v0.4.0/extras/`，给 `tests/word_app.rs` 拿去让 Word 打开、更新域。
 //!
 //!   ENGINE_WORD_REAL=local cargo test --test real real_extras -- --ignored --nocapture
+//!
+//! 全文字数（v0.4 Phase 7，`real_word_count`）：`<ENGINE_WORD_REAL>/checks/word-counts.json` 里每份文件 Word 自己数的
+//! 字数（`local/checks/word_counts.py` 借本机 Word 数的），引擎数的要一字不差。
+//!
+//!   ENGINE_WORD_REAL=local cargo test --test real real_word_count -- --ignored --nocapture
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -257,11 +262,9 @@ fn check_tools(f: &Path, problems: &mut Vec<String>) -> String {
             let n = p["para"].as_u64().unwrap();
             seen.push(n);
             keys.push(p["key"].as_str().unwrap_or("").to_string());
-            paras.push((
-                n,
-                p["plain"].as_str().unwrap().to_string(),
-                p["container"].clone(),
-            ));
+            let mut container = p["container"].clone();
+            container["copy"] = p["copy"].clone();
+            paras.push((n, p["plain"].as_str().unwrap().to_string(), container));
         }
         for k in ["notes", "comments"] {
             for p in out.data[k].as_array().unwrap() {
@@ -327,9 +330,10 @@ fn check_tools(f: &Path, problems: &mut Vec<String>) -> String {
         seed ^= seed << 17;
         seed
     };
+    // 兼容副本（`copy`，文本框在 `mc:Fallback` 里的那一份）find 跳过、命中落在原来那份上，不拿来截句
     let candidates: Vec<&(u64, String, Value)> = paras
         .iter()
-        .filter(|(_, t, _)| t.trim().chars().count() >= 16)
+        .filter(|(_, t, c)| t.trim().chars().count() >= 16 && c["copy"] != json!(true))
         .collect();
     let (mut tried, mut found) = (0, 0);
     for _ in 0..candidates.len().min(20) {
@@ -661,7 +665,14 @@ fn real_extras() {
                     t.bookmarks_added
                 )
             });
-        let eq = st.map_or(0, |s| s.equations.len());
+        let eq = st.map_or(String::from("0"), |s| {
+            format!(
+                "{}（下一段 {}、表格 {}）",
+                s.equations.len(),
+                s.equations_hidden.len(),
+                s.equations_table.len()
+            )
+        });
         let more = st.map_or(String::new(), |s| {
             format!(
                 "，三线表 {} 个（四线表 {:?}），表注 {:?}（不紧跟 {:?}），分隔线 {}",
@@ -703,4 +714,34 @@ fn real_extras() {
         }
     }
     assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+#[ignore = "真实副本只在本机：ENGINE_WORD_REAL=<目录>"]
+fn real_word_count() {
+    let Some(root) = std::env::var_os("ENGINE_WORD_REAL").map(PathBuf::from) else {
+        panic!("先设 ENGINE_WORD_REAL=<放真实副本的目录>");
+    };
+    let want: std::collections::BTreeMap<String, usize> = serde_json::from_slice(
+        &std::fs::read(root.join("checks/word-counts.json"))
+            .expect("先用 local/checks/word_counts.py 借 Word 数一遍"),
+    )
+    .unwrap();
+    let mut bad = Vec::new();
+    for (rel, w) in &want {
+        let Ok(bytes) = std::fs::read(root.join(rel)) else {
+            println!("- {rel}：文件不在了，跳过");
+            continue;
+        };
+        let pkg = Package::read(&bytes).unwrap();
+        let (n, _) = engine_word::wordcount::document(&pkg).unwrap();
+        if n == *w {
+            println!("✓ {rel}：{n}");
+        } else {
+            println!("✗ {rel}：Word {w}，引擎 {n}");
+            bad.push(rel.clone());
+        }
+    }
+    println!("共 {} 份，不对 {} 份", want.len(), bad.len());
+    assert!(!want.is_empty() && bad.is_empty(), "{bad:?}");
 }

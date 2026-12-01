@@ -478,6 +478,26 @@ fn set_page(sect: &mut El, w: &str, page: &PageSet) {
         } else {
             sz.remove_attr(&q(w, "orient"));
         }
+        // 方向变了，页边距跟着纸转（和 Word 一样）；规范里写了的边距下面再照写的改
+        if landscape != was_landscape
+            && let Some(mar) = sect.child_mut(&q(w, "pgMar"))
+        {
+            let old: Vec<Option<String>> = ["top", "right", "bottom", "left"]
+                .iter()
+                .map(|k| mar.attr(&q(w, k)).map(str::to_string))
+                .collect();
+            for (k, from) in rotated_margins(landscape) {
+                let i = ["top", "right", "bottom", "left"]
+                    .iter()
+                    .position(|x| *x == from)
+                    .unwrap();
+                if let Some(v) = &old[i] {
+                    // 上下的负值（「正文不让开页眉」）挪到左右没有意义，取绝对值
+                    let v = v.trim_start_matches('-');
+                    mar.set_attr(&q(w, k), v);
+                }
+            }
+        }
     }
     let settings = page.margin_settings();
     if !settings.is_empty() {
@@ -488,6 +508,25 @@ fn set_page(sect: &mut El, w: &str, page: &PageSet) {
         if mar.attr(&q(w, "gutter")).is_none() {
             mar.set_attr(&q(w, "gutter"), "0");
         }
+    }
+}
+
+/// 换方向时每条边距从哪条来（Word 的做法）：转成横向时上←右、右←下、下←左、左←上，转回纵向反过来
+fn rotated_margins(landscape: bool) -> [(&'static str, &'static str); 4] {
+    if landscape {
+        [
+            ("top", "right"),
+            ("right", "bottom"),
+            ("bottom", "left"),
+            ("left", "top"),
+        ]
+    } else {
+        [
+            ("top", "left"),
+            ("right", "top"),
+            ("bottom", "right"),
+            ("left", "bottom"),
+        ]
     }
 }
 
@@ -781,6 +820,9 @@ fn check(
     if let Some(p) = page {
         let dx = after.get_str("word/document.xml")?;
         let ddoc = verify::parse(&dx)?;
+        let bx = before.get_str("word/document.xml")?;
+        let bdoc = verify::parse(&bx)?;
+        let olds: Vec<roxmltree::Node> = bdoc.descendants().filter(|n| is(n, "sectPr")).collect();
         let want = p.margin_settings();
         for (i, sect) in ddoc.descendants().filter(|n| is(n, "sectPr")).enumerate() {
             let num = |el: &str, k: &str| {
@@ -789,6 +831,42 @@ fn check(
                     .and_then(|n| wattr(n, k))
                     .and_then(|v| v.parse::<i64>().ok())
             };
+            // 方向变了：没写的边距是原来那几条转过来的（`rotated_margins`）
+            if let Some(old) = olds.get(i) {
+                let onum = |k: &str| {
+                    old.children()
+                        .find(|c| is(c, "pgMar"))
+                        .and_then(|n| wattr(n, k))
+                        .and_then(|v| v.parse::<i64>().ok())
+                };
+                let lands = |n: &roxmltree::Node| {
+                    let sz = n.children().find(|c| is(c, "pgSz"));
+                    let g = |k| {
+                        sz.and_then(|s| wattr(s, k))
+                            .and_then(|v| v.parse::<i64>().ok())
+                    };
+                    sz.and_then(|s| wattr(s, "orient")) == Some("landscape")
+                        || matches!((g("w"), g("h")), (Some(a), Some(b)) if a > b)
+                };
+                let landscape = lands(&sect);
+                if landscape != lands(old) {
+                    let bad: Vec<&str> = rotated_margins(landscape)
+                        .into_iter()
+                        .filter(|(k, _)| !want.iter().any(|(x, _)| x == k))
+                        .filter(|(k, from)| num("pgMar", k) != onum(from).map(i64::abs))
+                        .map(|(k, _)| k)
+                        .collect();
+                    out.push(Check {
+                        item: format!("第 {} 节：换方向后页边距跟着转", i + 1),
+                        ok: bad.is_empty(),
+                        detail: if bad.is_empty() {
+                            "符合".into()
+                        } else {
+                            format!("不符：{}", bad.join("、"))
+                        },
+                    });
+                }
+            }
             let bad: Vec<&str> = want
                 .iter()
                 .filter(|(k, cm)| num("pgMar", k) != Some(cm_to_twips(*cm)))

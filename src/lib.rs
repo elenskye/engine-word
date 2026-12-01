@@ -45,6 +45,7 @@ pub mod tools;
 pub mod verify;
 pub mod verify_extras;
 pub mod verify_structure;
+pub mod wordcount;
 pub mod xml;
 
 pub use document::{Document, sniff};

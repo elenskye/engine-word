@@ -12,9 +12,11 @@ use crate::package::Package;
 mod extras;
 mod neutral;
 mod polish;
+mod wordcount;
 pub use extras::build_extras;
 pub use neutral::{neutral_doc, neutral_look, neutral_media};
 pub use polish::build_polish;
+pub use wordcount::{build_wordcount, wordcount_cases};
 
 const W_NS_DECL: &str = concat!(
     r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
@@ -597,7 +599,11 @@ pub const THESIS_SPEC: &str = include_str!("../samples/spec/thesis-sample.json")
 
 /// 引擎自己加的样本（不在 Pith 的对照里）：(名字, 文档)。`polish` 是润色用的（v0.3），`extras` 是 v0.4 新补几样用的。
 pub fn more() -> Vec<(&'static str, Package)> {
-    vec![("polish", build_polish()), ("extras", build_extras())]
+    vec![
+        ("polish", build_polish()),
+        ("extras", build_extras()),
+        ("wordcount", build_wordcount()),
+    ]
 }
 
 /// 从 Pith 搬来的样本：(名字, 文档)。名字也是 `examples/make_samples` 写出的文件名和对照的文件名。
