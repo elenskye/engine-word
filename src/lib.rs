@@ -23,6 +23,7 @@ pub mod checks;
 pub mod create;
 pub mod document;
 pub mod edit;
+pub mod equations;
 pub mod error;
 pub mod find;
 pub mod format;
@@ -38,8 +39,10 @@ pub mod samples;
 pub mod spec;
 pub mod structure;
 pub mod style;
+pub mod toc;
 pub mod tools;
 pub mod verify;
+pub mod verify_extras;
 pub mod verify_structure;
 pub mod xml;
 

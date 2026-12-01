@@ -24,6 +24,12 @@
 //! 段落数不变。改好的文件存到 `local/runs/v0.4.0/word-style/`，给 `tests/word_app.rs` 拿去让 Word 打开。
 //!
 //!   ENGINE_WORD_REAL=local cargo test --test real real_tools -- --ignored --nocapture
+//!
+//! 新补的几样（v0.4 Phase 5 起，`real_extras`）：`<ENGINE_WORD_REAL>/real-thesis/extras-cases.json` 的每个用例
+//! （两份论文按带新补几样的规范排；公开样本只排目录和编号公式）排一遍：保真全过、规范核对全符合，
+//! 排出的文件存到 `local/runs/v0.4.0/extras/`，给 `tests/word_app.rs` 拿去让 Word 打开、更新域。
+//!
+//!   ENGINE_WORD_REAL=local cargo test --test real real_extras -- --ignored --nocapture
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -608,4 +614,83 @@ fn real_tools() {
         println!("✗ {f}");
     }
     assert!(failed.is_empty());
+}
+
+#[test]
+#[ignore = "真实副本只在本机：ENGINE_WORD_REAL=<目录>"]
+fn real_extras() {
+    let Some(root) = std::env::var_os("ENGINE_WORD_REAL").map(PathBuf::from) else {
+        panic!("先设 ENGINE_WORD_REAL=<放真实副本的目录>");
+    };
+    let cases: Value =
+        serde_json::from_slice(&std::fs::read(root.join("real-thesis/extras-cases.json")).unwrap())
+            .unwrap();
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("local/runs/v0.4.0/extras");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut failed = Vec::new();
+    for c in cases["cases"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap();
+        let read = |k: &str| {
+            c[k].as_str()
+                .map(|f| std::fs::read_to_string(root.join(f)).unwrap())
+        };
+        let spec = engine_word::spec::Spec::from_json(&read("spec").unwrap()).unwrap();
+        let plan = read("plan").map_or_else(Plan::default, |p| Plan::from_json(&p).unwrap());
+        let doc = Document::open(&std::fs::read(root.join(c["file"].as_str().unwrap())).unwrap())
+            .unwrap();
+        let done = match engine_word::format::run(&doc, &spec, &plan) {
+            Ok(d) => d,
+            Err(e) => {
+                println!("✗ {name}：{e}");
+                failed.push(name.to_string());
+                continue;
+            }
+        };
+        let st = done.report.structure.as_ref();
+        let toc = st
+            .and_then(|s| s.toc.as_ref())
+            .map_or("目录没动".to_string(), |t| {
+                format!(
+                    "目录{}（{} 条，加书签 {}）",
+                    if t.action == "generated" {
+                        "新生成"
+                    } else {
+                        "更新"
+                    },
+                    t.entries,
+                    t.bookmarks_added
+                )
+            });
+        let eq = st.map_or(0, |s| s.equations.len());
+        let notes: Vec<&String> = st.map(|s| s.notes.iter().collect()).unwrap_or_default();
+        let bad: Vec<String> = done
+            .checks
+            .iter()
+            .filter(|c| !c.ok)
+            .map(|c| format!("{}：{}", c.item, c.detail))
+            .collect();
+        if let Some(b) = &done.bytes {
+            std::fs::write(out.join(format!("{name}.docx")), b).unwrap();
+        }
+        if done.problems.is_empty() && bad.is_empty() {
+            println!(
+                "✓ {name}：{toc}，编号公式 {eq} 段{}",
+                if notes.is_empty() {
+                    String::new()
+                } else {
+                    format!("；提示 {notes:?}")
+                }
+            );
+        } else {
+            println!(
+                "✗ {name}：{toc}，编号公式 {eq} 段；保真 {:?}；不符合 {bad:?}；提示 {notes:?}",
+                done.problems
+                    .iter()
+                    .map(|p| format!("{} {} {}", p.part, p.kind, p.detail))
+                    .collect::<Vec<_>>()
+            );
+            failed.push(name.to_string());
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
 }

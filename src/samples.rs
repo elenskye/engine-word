@@ -9,8 +9,10 @@
 
 use crate::package::Package;
 
+mod extras;
 mod neutral;
 mod polish;
+pub use extras::build_extras;
 pub use neutral::{neutral_doc, neutral_look, neutral_media};
 pub use polish::build_polish;
 
@@ -593,9 +595,9 @@ pub fn build_thesis_like() -> Package {
 /// 合成的毕业论文排版规范（示例，不代表任何学校的真实要求），v0.4 的排版用
 pub const THESIS_SPEC: &str = include_str!("../samples/spec/thesis-sample.json");
 
-/// 引擎自己加的样本（不在 Pith 的对照里）：(名字, 文档)。`polish` 是润色用的（v0.3）。
+/// 引擎自己加的样本（不在 Pith 的对照里）：(名字, 文档)。`polish` 是润色用的（v0.3），`extras` 是 v0.4 新补几样用的。
 pub fn more() -> Vec<(&'static str, Package)> {
-    vec![("polish", build_polish())]
+    vec![("polish", build_polish()), ("extras", build_extras())]
 }
 
 /// 从 Pith 搬来的样本：(名字, 文档)。名字也是 `examples/make_samples` 写出的文件名和对照的文件名。

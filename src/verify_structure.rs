@@ -200,7 +200,19 @@ pub fn compare(
     spec: &Spec,
     plan: &Plan,
 ) -> Result<Vec<Problem>> {
-    let (sb, sa) = (verify::snapshot(before)?, verify::snapshot(after)?);
+    let (mut sb, mut sa) = (verify::snapshot(before)?, verify::snapshot(after)?);
+    // v0.4 新补的目录、编号公式：目录那几段不比、新加的 `_Toc` 书签不算、编号公式段不看空白（verify_extras）
+    let ex = crate::verify_extras::expect(before, after, spec, plan)?;
+    if ex.masked() {
+        sb.stories.insert(
+            DOC.into(),
+            verify::story_masked(&before.get_str(DOC)?, Some(&ex.before))?,
+        );
+        sa.stories.insert(
+            DOC.into(),
+            verify::story_masked(&after.get_str(DOC)?, Some(&ex.after))?,
+        );
+    }
     let mut problems = verify::compare(&sb, &sa);
     problems.extend(order_problems(before, after));
     if spec.structure.is_empty() {
@@ -560,6 +572,17 @@ pub fn check(before: &Package, after: &Package, spec: &Spec, plan: &Plan) -> Res
     if st.is_empty() {
         return Ok(out);
     }
+    // 目录插进、删掉了段落：分区按挪过的编号对
+    let ex = crate::verify_extras::expect(before, after, spec, plan)?;
+    let original = plan;
+    let shifted;
+    let plan = match ex.shift {
+        Some(s) => {
+            shifted = plan.shifted(s.from, s.delta);
+            &shifted
+        }
+        None => plan,
+    };
     let mut push = |item: &str, problem: Option<String>, good: &str| {
         out.push(Check {
             item: item.to_string(),
@@ -889,5 +912,8 @@ pub fn check(before: &Package, after: &Package, spec: &Spec, plan: &Plan) -> Res
             &format!("{} 个", targets.len()),
         );
     }
+    out.extend(crate::verify_extras::check(
+        before, after, spec, original, &ex,
+    )?);
     Ok(out)
 }

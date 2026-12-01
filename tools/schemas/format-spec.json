@@ -21,7 +21,10 @@
     "footnote": { "$ref": "#/$defs/text_style_or_null", "description": "脚注、尾注文字" },
     "bibliography": { "$ref": "#/$defs/text_style_or_null", "description": "参考文献（内置样式 Bibliography，Zotero 刷新书目时也用它）" },
     "header_footer": { "$ref": "#/$defs/text_style_or_null", "description": "页眉、页脚" },
-    "toc": { "$ref": "#/$defs/text_style_or_null", "description": "目录（toc 1–3）" },
+    "toc": {
+      "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/text_style" }, { "type": "array", "items": { "$ref": "#/$defs/heading_style" } }],
+      "description": "目录各级（toc 1–9）的样子。写一个对象是旧写法：toc 1–3 一个样子；写成数组能分级（v0.4 新加）：[{ \"level\": 1, ... }, { \"level\": 2, ... }]，只改写到的那几级。生成、更新目录看 structure.toc"
+    },
     "code": {
       "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/code_style" }],
       "description": "代码段落：名字含 code、代码的样式，或 style_names 里列的"
@@ -161,7 +164,22 @@
           "items": { "type": "integer", "minimum": 2, "maximum": 9 },
           "description": "紧跟上一级标题时段前不空的标题级别，如 [2]"
         },
-        "duplex_from_pages": { "type": ["integer", "null"], "minimum": 1, "description": "多少页及以上双面印制（只给计划一个默认值，排版不看它）" }
+        "duplex_from_pages": { "type": ["integer", "null"], "minimum": 1, "description": "多少页及以上双面印制（只给计划一个默认值，排版不看它）" },
+        "toc": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "depth": { "type": ["integer", "null"], "minimum": 1, "maximum": 9, "description": "目录收到几级标题；不写：已有的目录照原来的，新生成的收 3 级" },
+                "title": { "type": ["string", "null"], "description": "新生成目录时前面加的标题，不写是「目  录」，写空字符串不加（「TOC Heading」样式：跟一级标题一个样子、自己不进目录）" }
+              }
+            }
+          ],
+          "description": "目录（v0.4 新加）：有目录的按现在的标题更新条目，没有的在计划的 layout.toc_at 那一段前面生成、另起一页。条目带跳到标题的链接；页码交给 Word：打开「打开时更新域」"
+        },
+        "equation_numbers": { "type": ["boolean", "null"], "description": "编号公式（v0.4 新加）：单独一行的公式后面带「（3.5）」这类编号的段，公式居中、编号靠右（加居中、靠右两个制表位，公式前后、编号前后的空白换成制表符，别的字不动）；计划的 layout.skip_equations 能排除个别段" }
       }
     }
   }

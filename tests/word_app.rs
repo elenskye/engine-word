@@ -39,11 +39,17 @@ fn dir() -> PathBuf {
 
 /// 借 Word 打开、导出 PDF、关掉；`limit` 秒内没做完算不过
 fn through_word(docx: &Path, pdf: &Path, limit: u64) -> Result<(), String> {
+    through_word_with(docx, pdf, limit, "")
+}
+
+/// 同上，打开以后先跑 `extra`（如更新目录）
+fn through_word_with(docx: &Path, pdf: &Path, limit: u64, extra: &str) -> Result<(), String> {
     let _ = std::fs::remove_file(pdf);
     let script = format!(
         r#"set out to (POSIX file "{}") as text
 tell application "Microsoft Word"
   open file name "{}"
+{extra}
   save as active document file name out file format format PDF
   close active document saving no
 end tell"#,
@@ -53,18 +59,33 @@ end tell"#,
     let mut child = Command::new("/usr/bin/osascript")
         .arg("-e")
         .arg(&script)
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
+    // 出错、超时以后关掉还开着的文档：下一份文件可能用同一个路径，Word 会因为同名文档开着而卡住
+    let close_all = || {
+        let _ = Command::new("/usr/bin/osascript")
+            .arg("-e")
+            .arg(r#"tell application "Microsoft Word" to close every document saving no"#)
+            .output();
+    };
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             if !status.success() {
-                return Err(format!("osascript 退出 {status}"));
+                let mut err = String::new();
+                if let Some(mut e) = child.stderr.take() {
+                    use std::io::Read;
+                    let _ = e.read_to_string(&mut err);
+                }
+                close_all();
+                return Err(format!("osascript 退出 {status}：{}", err.trim()));
             }
             break;
         }
         if start.elapsed() > Duration::from_secs(limit) {
             let _ = child.kill();
+            close_all();
             return Err(format!(
                 "Word {limit} 秒内没做完：看 Word 是不是在等「Grant File Access」，或者弹了要修复的对话框"
             ));
@@ -131,6 +152,10 @@ fn word_opens_what_we_make() {
 
 /// 一批文件轮流放进授权过的路径，借 Word 打开、导出 PDF；PDF 另存到 `keep` 下，名字用文件自己的
 fn through_slots(files: &[(String, Vec<u8>)], keep: &Path) -> usize {
+    through_slots_with(files, keep, "")
+}
+
+fn through_slots_with(files: &[(String, Vec<u8>)], keep: &Path, extra: &str) -> usize {
     let dir = dir();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::create_dir_all(keep).unwrap();
@@ -140,7 +165,7 @@ fn through_slots(files: &[(String, Vec<u8>)], keep: &Path) -> usize {
         let docx = dir.join(format!("{slot}.docx"));
         let pdf = dir.join(format!("{slot}.pdf"));
         std::fs::write(&docx, bytes).unwrap();
-        match through_word(&docx, &pdf, 90) {
+        match through_word_with(&docx, &pdf, 120, extra) {
             Ok(()) => {
                 let kept = keep.join(format!("{name}.pdf"));
                 std::fs::copy(&pdf, &kept).unwrap();
@@ -477,4 +502,71 @@ fn word_opens_styled_files() {
     }
     let keep = root.join("local/runs/v0.4.0/word-check/style");
     assert_eq!(through_slots(&files, &keep), 0);
+}
+
+/// v0.4 新补的几样（Phase 5 起）：合成样本两份（新生成目录 + 编号公式、更新已有目录），
+/// 加 `tests/real.rs` 的 `real_extras` 存在 `local/runs/v0.4.0/extras/` 的真实论文、公开样本。
+/// Word 打开（不弹「更新域」：`display alerts` 关掉）、更新每个目录、导出 PDF 到
+/// `local/runs/v0.4.0/word-check/extras/`；目录的字、页码和标题对不对用 `local/checks/toc_pages.py` 看 PDF。
+///
+///   cargo test --features samples --test word_app word_updates_tocs -- --ignored --nocapture
+#[test]
+#[ignore = "要本机装的 Word；用已经授权过的五个路径"]
+fn word_updates_tocs() {
+    use engine_word::plan::Plan;
+    use engine_word::spec::Spec;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let run = |doc: engine_word::package::Package, spec: &str, plan: &str| {
+        let d = Document::open(&doc.write().unwrap()).unwrap();
+        let out = engine_word::format::run(
+            &d,
+            &Spec::from_json(spec).unwrap(),
+            &Plan::from_json(plan).unwrap(),
+        )
+        .unwrap();
+        assert!(out.problems.is_empty(), "{:?}", out.problems);
+        out.bytes.unwrap()
+    };
+    let o = engine_word::outline::read(&samples::build_extras()).unwrap();
+    let at = |t: &str| o.paragraphs.iter().find(|p| p.text == t).unwrap().index;
+    let mut files: Vec<(String, Vec<u8>)> = vec![
+        (
+            "sample-extras".into(),
+            run(
+                samples::build_extras(),
+                r#"{ "name": "x", "headings": [ { "level": 1, "page_break_before": true } ], "structure": { "toc": {}, "equation_numbers": true } }"#,
+                &format!(
+                    r#"{{ "layout": {{ "toc_at": {{ "paragraph": {}, "text": "1 引言" }} }} }}"#,
+                    at("1 引言")
+                ),
+            ),
+        ),
+        (
+            "sample-toc-update".into(),
+            run(
+                samples::build(),
+                r#"{ "name": "x", "structure": { "toc": {} } }"#,
+                "{}",
+            ),
+        ),
+    ];
+    if let Ok(list) = std::fs::read_dir(root.join("local/runs/v0.4.0/extras")) {
+        let mut paths: Vec<PathBuf> = list
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "docx"))
+            .collect();
+        paths.sort();
+        for p in paths {
+            let name = p.file_stem().unwrap().to_string_lossy().to_string();
+            files.push((name, std::fs::read(&p).unwrap()));
+        }
+    }
+    let update = r#"  set display alerts to alerts none
+  repeat with i from 1 to (count of tables of contents of active document)
+    update (table of contents i of active document)
+  end repeat
+  set display alerts to alerts all"#;
+    let keep = root.join("local/runs/v0.4.0/word-check/extras");
+    assert_eq!(through_slots_with(&files, &keep, update), 0);
 }

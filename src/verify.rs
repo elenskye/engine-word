@@ -97,12 +97,26 @@ fn wattr<'a>(n: &Node<'a, 'a>, name: &str) -> Option<&'a str> {
     n.attribute((NS_W, name))
 }
 
-struct Walk {
+struct Walk<'m> {
     story: Story,
     fields: Vec<String>,
+    /// 核对目录、编号公式时略过、放宽的段落（v0.4；只用在 document.xml）
+    mask: Option<&'m Mask>,
+    para: usize,
 }
 
-impl Walk {
+/// 保真核对时略过、放宽的段落（v0.4 新补的目录、编号公式）：排版前后各一份，按各自的段落编号
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Mask {
+    /// 整段不比（目录那几段）；里面的分节符照样数
+    pub skip: std::collections::BTreeSet<usize>,
+    /// 比文字时去掉空白（编号公式：空白换成了制表符）
+    pub squash: std::collections::BTreeSet<usize>,
+    /// 不算的书签（排版给标题新加的 `_Toc` 书签）
+    pub marks: std::collections::BTreeSet<String>,
+}
+
+impl Walk<'_> {
     fn id(&mut self, key: &str, v: impl Into<String>) {
         self.story
             .ids
@@ -115,6 +129,30 @@ impl Walk {
         for c in n.children().filter(|c| c.is_element()) {
             let name = c.tag_name().name();
             let ns = c.tag_name().namespace().unwrap_or("");
+            let mut squash_from = None;
+            if let Some(mask) = self.mask {
+                if ns == NS_W && name == "p" {
+                    self.para += 1;
+                    if mask.skip.contains(&self.para) {
+                        let inner = c.descendants().skip(1).filter(|d| is(d, NS_W, "p")).count();
+                        self.para += inner;
+                        let sects = c.descendants().filter(|d| is(d, NS_W, "sectPr")).count();
+                        if sects > 0 {
+                            *self.story.counts.entry("分节".into()).or_default() += sects;
+                        }
+                        continue;
+                    }
+                    if mask.squash.contains(&self.para) {
+                        squash_from = Some(self.story.text.len());
+                    }
+                }
+                if ns == NS_W
+                    && name == "bookmarkStart"
+                    && wattr(&c, "name").is_some_and(|x| mask.marks.contains(x))
+                {
+                    continue;
+                }
+            }
             for (cns, cname, label) in COUNTED {
                 if ns == *cns && name == *cname {
                     *self.story.counts.entry(label.to_string()).or_default() += 1;
@@ -194,6 +232,14 @@ impl Walk {
                 _ => {}
             }
             self.node(c);
+            if let Some(from) = squash_from {
+                let kept: String = self.story.text[from..]
+                    .chars()
+                    .filter(|ch| !crate::equations::is_blank(*ch))
+                    .collect();
+                self.story.text.truncate(from);
+                self.story.text.push_str(&kept);
+            }
             if ns == NS_W && name == "p" {
                 self.story.text.push('\n');
             }
@@ -202,10 +248,17 @@ impl Walk {
 }
 
 pub fn story_of(xml: &str) -> Result<Story> {
+    story_masked(xml, None)
+}
+
+/// 同上，按 `mask` 略过、放宽一些段落（v0.4 目录、编号公式的保真核对）
+pub(crate) fn story_masked(xml: &str, mask: Option<&Mask>) -> Result<Story> {
     let doc = parse(xml)?;
     let mut w = Walk {
         story: Story::default(),
         fields: Vec::new(),
+        mask,
+        para: 0,
     };
     w.node(doc.root());
     Ok(w.story)
@@ -795,6 +848,28 @@ pub fn check_spec_with_plan(pkg: &Package, spec: &Spec, plan: &Plan) -> Result<V
     Ok(out)
 }
 
+/// 按样式名核对几类样子（v0.4 新补的：目录分级、表注……）：(报告里的名字, 样式名, 规范)
+pub(crate) fn check_named(
+    pkg: &Package,
+    list: &[(String, String, &TextStyle)],
+) -> Result<Vec<Check>> {
+    let styles_xml = pkg.get_str("word/styles.xml")?;
+    let sdoc = parse(&styles_xml)?;
+    let styles = Styles::new(&sdoc);
+    let mut out = Vec::new();
+    for (label, name, ts) in list {
+        match styles.id_by_name(name) {
+            Some(id) => check_style(&styles, label, id, ts, &mut out),
+            None => out.push(Check {
+                item: format!("{label}：样式存在"),
+                ok: false,
+                detail: format!("找不到样式 {name}"),
+            }),
+        }
+    }
+    Ok(out)
+}
+
 /// 正文顶层元素 → 所在分节（从 1 开始）。分节符在段落属性里，属于该段所在的节。
 fn section_map(doc: &Document) -> std::collections::HashMap<roxmltree::NodeId, usize> {
     let mut map = std::collections::HashMap::new();
@@ -998,6 +1073,16 @@ fn fonts_norm(k: &str, a: Option<&Attrs>) -> String {
 
 /// 受保护分节（如封面）排版前后的有效外观必须一致。
 pub fn check_protected(before: &Package, after: &Package, plan: &Plan) -> Result<Vec<Problem>> {
+    check_protected_mapped(before, after, plan, &|i| i)
+}
+
+/// 同上；`map` 把排版前的段落下标（从 0 起）换成排版后的（目录插进、删掉了段落时）
+pub(crate) fn check_protected_mapped(
+    before: &Package,
+    after: &Package,
+    plan: &Plan,
+    map: &dyn Fn(usize) -> usize,
+) -> Result<Vec<Problem>> {
     if plan.protect_sections.is_empty() {
         return Ok(Vec::new());
     }
@@ -1040,7 +1125,7 @@ pub fn check_protected(before: &Package, after: &Package, plan: &Plan) -> Result
             .collect())
     };
     let a = sigs(before, &|_, section| plan.is_protected(section))?;
-    let wanted: std::collections::BTreeSet<usize> = a.iter().map(|x| x.0).collect();
+    let wanted: std::collections::BTreeSet<usize> = a.iter().map(|x| map(x.0)).collect();
     let b = sigs(after, &|i, _| wanted.contains(&i))?;
     let mut out = Vec::new();
     if a.len() != b.len() {
@@ -1078,10 +1163,21 @@ pub fn verify_all(
     plan: &Plan,
 ) -> Result<(Vec<Problem>, Vec<Check>)> {
     let mut problems = crate::verify_structure::compare(before, after, spec, plan)?;
-    problems.extend(check_protected(before, after, plan)?);
+    // 目录插进、删掉了段落时，受保护段落和段前分页按挪过的编号对（v0.4）
+    let ex = crate::verify_extras::expect(before, after, spec, plan)?;
+    match ex.shift {
+        Some(_) => problems.extend(check_protected_mapped(before, after, plan, &|i| {
+            ex.map(i + 1) - 1
+        })?),
+        None => problems.extend(check_protected(before, after, plan)?),
+    }
     let mut checks = check_spec_with_plan(after, spec, plan)?;
+    checks.extend(crate::verify_extras::style_checks(after, spec)?);
     checks.extend(crate::verify_structure::check(before, after, spec, plan)?);
-    checks.extend(check_page_breaks(before, after)?);
+    match ex.shift {
+        Some(_) => checks.extend(check_page_breaks_mapped(before, after, &|n| ex.back(n))?),
+        None => checks.extend(check_page_breaks(before, after)?),
+    }
     checks.extend(check_own_indents(before, after)?);
     Ok((problems, checks))
 }
@@ -1255,8 +1351,9 @@ fn blocks_of(
     n: Node,
     styles: &Styles,
     default_para: Option<&str>,
-    out: &mut Vec<(Block, String)>,
+    out: &mut Vec<(Block, String, usize)>,
     sects: &mut Vec<bool>,
+    ord: &mut usize,
 ) {
     let page_type = |s: Node| {
         !matches!(
@@ -1268,6 +1365,9 @@ fn blocks_of(
     };
     for c in n.children().filter(|c| c.is_element()) {
         if is(&c, NS_W, "p") {
+            *ord += 1;
+            let me = *ord;
+            *ord += c.descendants().skip(1).filter(|d| is(d, NS_W, "p")).count();
             let ppr = child(c, "pPr");
             let sid = ppr
                 .and_then(|pp| child(pp, "pStyle"))
@@ -1295,19 +1395,21 @@ fn blocks_of(
                     sect,
                 },
                 text.chars().take(20).collect(),
+                me,
             ));
         } else if is(&c, NS_W, "tbl") {
-            out.push((Block::Table, String::new()));
+            *ord += c.descendants().filter(|d| is(d, NS_W, "p")).count();
+            out.push((Block::Table, String::new(), 0));
         } else if is(&c, NS_W, "sectPr") {
             sects.push(page_type(c));
         } else if c.tag_name().namespace() != Some(NS_M) {
-            blocks_of(c, styles, default_para, out, sects);
+            blocks_of(c, styles, default_para, out, sects, ord);
         }
     }
 }
 
-/// 按段落次序：每段的段前分页是否叠在已有的分页上；以及段落开头文字
-fn doubled_breaks(pkg: &Package) -> Result<Vec<(bool, String)>> {
+/// 按段落次序：每段的段前分页是否叠在已有的分页上；段落开头文字；段落编号
+fn doubled_breaks(pkg: &Package) -> Result<Vec<(bool, String, usize)>> {
     let styles_xml = pkg.get_str("word/styles.xml")?;
     let sdoc = parse(&styles_xml)?;
     let styles = Styles::new(&sdoc);
@@ -1325,7 +1427,7 @@ fn doubled_breaks(pkg: &Package) -> Result<Vec<(bool, String)>> {
         return Ok(Vec::new());
     };
     let (mut items, mut sects) = (Vec::new(), Vec::new());
-    blocks_of(body, &styles, default_para, &mut items, &mut sects);
+    blocks_of(body, &styles, default_para, &mut items, &mut sects, &mut 0);
     // 从前往后走：现在是不是在「刚另起的一页」上
     enum At {
         Flow,
@@ -1336,7 +1438,7 @@ fn doubled_breaks(pkg: &Package) -> Result<Vec<(bool, String)>> {
     }
     let mut at = At::Flow;
     let mut out = Vec::new();
-    for (b, text) in items {
+    for (b, text, ord) in items {
         let Block::Para {
             blank,
             ends_break,
@@ -1353,7 +1455,7 @@ fn doubled_breaks(pkg: &Package) -> Result<Vec<(bool, String)>> {
                 At::NewSection(blanks) => blanks > 0,
                 At::AfterBreak | At::AfterBrokenText => true,
             };
-        out.push((doubled, text));
+        out.push((doubled, text, ord));
         // 段落带的分节符结束的是它所在的一节；下一节怎么开始看下一个分节符的类型
         at = if sect.is_some_and(|k| sects.get(k + 1).copied().unwrap_or(true)) {
             At::NewSection(0)
@@ -1392,10 +1494,43 @@ pub fn check_page_breaks(before: &Package, after: &Package) -> Result<Vec<Check>
     let bad: Vec<&String> = a
         .iter()
         .enumerate()
-        .filter(|(i, (d, _))| *d && !(same_count && b[*i].0))
-        .map(|(_, (_, t))| t)
+        .filter(|(i, (d, _, _))| *d && !(same_count && b[*i].0))
+        .map(|(_, (_, t, _))| t)
         .collect();
-    Ok(vec![Check {
+    Ok(vec![page_break_check(&bad)])
+}
+
+/// 同上，目录插进、删掉了段落时：`back` 把排版后的段落编号换回排版前的（目录自己的那几段是 None，不比）
+pub(crate) fn check_page_breaks_mapped(
+    before: &Package,
+    after: &Package,
+    back: &dyn Fn(usize) -> Option<usize>,
+) -> Result<Vec<Check>> {
+    let any_pbb = after
+        .get_str("word/styles.xml")?
+        .contains("pageBreakBefore")
+        || after
+            .get_str("word/document.xml")?
+            .contains("pageBreakBefore");
+    if !any_pbb {
+        return Ok(Vec::new());
+    }
+    let was: std::collections::BTreeSet<usize> = doubled_breaks(before)?
+        .into_iter()
+        .filter(|x| x.0)
+        .map(|x| x.2)
+        .collect();
+    let a = doubled_breaks(after)?;
+    let bad: Vec<&String> = a
+        .iter()
+        .filter(|(d, _, ord)| *d && back(*ord).is_some_and(|b| !was.contains(&b)))
+        .map(|(_, t, _)| t)
+        .collect();
+    Ok(vec![page_break_check(&bad)])
+}
+
+fn page_break_check(bad: &[&String]) -> Check {
+    Check {
         item: "段前分页：不多出空白页、不拆开标题".into(),
         ok: bad.is_empty(),
         detail: if bad.is_empty() {
@@ -1411,5 +1546,5 @@ pub fn check_page_breaks(before: &Package, after: &Package) -> Result<Vec<Check>
                     .join("、")
             )
         },
-    }])
+    }
 }

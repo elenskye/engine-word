@@ -285,6 +285,23 @@ pub struct StructReport {
     /// 紧跟上一级标题、段前改成 0 的标题数
     pub tight_headings: usize,
     pub notes: Vec<String>,
+    /// 目录（v0.4 新加；规范没写时不出现）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toc: Option<crate::toc::TocReport>,
+    /// 公式居中、编号靠右的段（排版前的段落编号；v0.4 新加）
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub equations: Vec<usize>,
+    /// 计划里说不排的编号公式
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub equations_skipped: Vec<usize>,
+    /// 新建的样式（目录用的）
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub styles_created: Vec<String>,
+    /// 目录挪了段落：排版前编号 >= from 的挪 delta 段（核对、段前分页那一步用）
+    #[serde(skip)]
+    pub(crate) shift: Option<crate::toc::Shift>,
+    #[serde(skip)]
+    pub(crate) flow_edit: Option<crate::toc::FlowEdit>,
 }
 
 fn q(w: &str, local: &str) -> String {
@@ -660,7 +677,7 @@ fn num(e: Option<&El>, w: &str, k: &str) -> Option<i64> {
 }
 
 /// 版心宽度（twips）
-fn text_width(sect: &El, w: &str) -> i64 {
+pub(crate) fn text_width(sect: &El, w: &str) -> i64 {
     let (sz, mar) = (sect.child(&q(w, "pgSz")), sect.child(&q(w, "pgMar")));
     let width = num(sz, w, "w").unwrap_or(11906)
         - num(mar, w, "left").unwrap_or(1800)
@@ -1159,13 +1176,32 @@ pub fn apply(pkg: &mut Package, spec: &Spec, plan: &Plan) -> Result<Option<Struc
         return Ok(None);
     }
     // 排完格式之后的状态；分节还是原来的数法（计划里受保护的分节按它算）
-    let o = outline::read(pkg)?;
+    let mut o = outline::read(pkg)?;
     let mut rep = StructReport::default();
     let src = pkg.get_str("word/document.xml")?;
     let mut doc = xml::parse(&src)?;
     let w = doc.prefix_of(NS_W).ok_or_else(|| {
         Error::damaged("没有 WordprocessingML 命名空间").in_part("word/document.xml")
     })?;
+
+    // v0.4 新补的：公式编号按排版前的段落编号认，先排；目录会插进、删掉段落，排完以后分区等照挪过的编号做
+    let shifted;
+    let mut plan = plan;
+    if st.equation_numbers == Some(true) {
+        crate::equations::apply(&mut doc, &w, pkg, plan, &o, &mut rep)?;
+    }
+    if let Some(tb) = &st.toc
+        && let Some(done) = crate::toc::apply(&mut doc, &w, pkg, tb, plan, &o, &mut rep.notes)?
+    {
+        pkg.set("word/document.xml", doc.to_xml().into_bytes());
+        o = outline::read(pkg)?;
+        shifted = plan.shifted(done.shift.from, done.shift.delta);
+        plan = &shifted;
+        rep.shift = Some(done.shift);
+        rep.flow_edit = Some(done.flow);
+        rep.styles_created = done.styles_created;
+        rep.toc = Some(done.report);
+    }
 
     let mut duplex = None;
     if st.needs_zones() {

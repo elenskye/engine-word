@@ -49,6 +49,12 @@ pub struct Layout {
     /// 不排成三线表的表格（文档里第几个表格，从 1 起）
     #[serde(default)]
     pub skip_tables: Vec<usize>,
+    /// 文档里没有目录时，新目录放在这一段之前（v0.4 新加；规范要排目录时才看）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toc_at: Option<Anchor>,
+    /// 不排的编号公式（段落编号；v0.4 新加）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip_equations: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -98,7 +104,11 @@ impl Plan {
             .flatten()
             .map(|a| a.paragraph)
             .collect();
-        if order.contains(&0) || order.windows(2).any(|w| w[0] >= w[1]) {
+        if order.contains(&0)
+            || order.windows(2).any(|w| w[0] >= w[1])
+            || l.toc_at.as_ref().is_some_and(|a| a.paragraph == 0)
+            || l.skip_equations.contains(&0)
+        {
             return Err(Error::BadSpec(
                 "分区的起点要按「前置部分 → 正文 → 正文之后」的顺序，段落编号从 1 开始、不能重复"
                     .into(),
@@ -122,6 +132,25 @@ impl Plan {
                 r.max_chars.is_none_or(|m| text.chars().count() <= m) && re.is_match(text)
             })
             .map(|(r, _)| r.style.to_lowercase())
+    }
+
+    /// 排版插进、删掉了段落（目录）以后的计划：编号在 `from` 及以后的分界点挪 `delta` 段。
+    /// 只挪分区的分界点和目录的位置；要排的公式按排版前的编号认，不在这里挪。
+    pub fn shifted(&self, from: usize, delta: isize) -> Plan {
+        let mut p = self.clone();
+        if delta == 0 {
+            return p;
+        }
+        let l = &mut p.layout;
+        for a in [&mut l.front_start, &mut l.body_start, &mut l.back_start]
+            .into_iter()
+            .flatten()
+        {
+            if a.paragraph >= from {
+                a.paragraph = a.paragraph.saturating_add_signed(delta);
+            }
+        }
+        p
     }
 
     pub fn is_protected(&self, section: usize) -> bool {

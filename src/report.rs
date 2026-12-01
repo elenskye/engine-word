@@ -147,6 +147,56 @@ pub fn markdown(rep: Option<&Report>, problems: &[Problem], checks: &[Check]) ->
                     st.tight_headings
                 ));
             }
+            if let Some(t) = &st.toc {
+                s.push_str(&format!(
+                    "- 目录：{}，{} 条（收到 {} 级），跳到标题的链接；标题上新加书签 {} 个；页码等 Word 更新域时填（已打开「打开时更新域」）\n",
+                    if t.action == "generated" {
+                        format!(
+                            "在第 {} 段新生成{}，另起一页",
+                            t.first,
+                            t.title
+                                .as_ref()
+                                .map(|x| format!("（标题「{x}」）"))
+                                .unwrap_or_default()
+                        )
+                    } else {
+                        format!("按现在的标题更新（第 {} 段起）", t.first)
+                    },
+                    t.entries,
+                    t.depth,
+                    t.bookmarks_added
+                ));
+                if t.numbered_headings > 0 {
+                    s.push_str(&format!(
+                        "- 带自动编号的标题 {} 个：目录里的编号要 Word 更新域后才有\n",
+                        t.numbered_headings
+                    ));
+                }
+            }
+            if !st.styles_created.is_empty() {
+                s.push_str(&format!(
+                    "- 目录新建的样式：{}\n",
+                    st.styles_created.join("、")
+                ));
+            }
+            let list = |v: &[usize]| {
+                v.iter()
+                    .map(|n| n.to_string())
+                    .collect::<Vec<_>>()
+                    .join("、")
+            };
+            if !st.equations.is_empty() {
+                s.push_str(&format!(
+                    "- 编号公式：第 {} 段公式居中、编号靠右（加居中、靠右两个制表位，公式前后、编号前后的空白换成制表符）\n",
+                    list(&st.equations)
+                ));
+            }
+            if !st.equations_skipped.is_empty() {
+                s.push_str(&format!(
+                    "- 计划里说不排的编号公式：第 {} 段\n",
+                    list(&st.equations_skipped)
+                ));
+            }
             for n in &st.notes {
                 s.push_str(&format!("- ⚠ {n}\n"));
             }

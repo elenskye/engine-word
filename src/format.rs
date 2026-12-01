@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::package::{Package, story_parts};
 use crate::plan::Plan;
-use crate::spec::{A4_TWIPS, Spec, TextStyle, cm_to_twips, same_font};
+use crate::spec::{A4_TWIPS, Spec, TextStyle, TocStyle, cm_to_twips, same_font};
 use crate::xml::{self, El, XmlDoc, unescape};
 use crate::{Error, NS_M, NS_W, Result};
 
@@ -190,9 +190,9 @@ pub struct Report {
 
 // ---------- 样式 ----------
 
-struct Book {
+pub(crate) struct Book {
     /// styleId → (小写名, 类型, basedOn)
-    styles: BTreeMap<String, (String, String, Option<String>)>,
+    pub(crate) styles: BTreeMap<String, (String, String, Option<String>)>,
     normal_id: String,
     code_ids: HashSet<String>,
 }
@@ -466,7 +466,12 @@ pub(crate) fn create_builtin(
     Some(id)
 }
 
-fn format_styles(pkg: &mut Package, spec: &Spec, plan: &Plan, rep: &mut Report) -> Result<Book> {
+fn format_styles<'a>(
+    pkg: &mut Package,
+    spec: &'a Spec,
+    plan: &Plan,
+    rep: &mut Report,
+) -> Result<Book> {
     let src = pkg.get_str("word/styles.xml")?;
     let mut doc = xml::parse(&src)?;
     let w = doc.prefix_of(NS_W).ok_or_else(|| {
@@ -521,7 +526,7 @@ fn format_styles(pkg: &mut Package, spec: &Spec, plan: &Plan, rep: &mut Report) 
     book = Book::read(&doc, &w, spec);
 
     // (样式名, 规范, 报告名)
-    let mut targets: Vec<(String, &TextStyle, String)> =
+    let mut targets: Vec<(String, &'a TextStyle, String)> =
         vec![("normal".into(), &spec.body, "正文 Normal".into())];
     for h in &spec.headings {
         targets.push((
@@ -530,26 +535,69 @@ fn format_styles(pkg: &mut Package, spec: &Spec, plan: &Plan, rep: &mut Report) 
             format!("标题 {}", h.level),
         ));
     }
-    for (names, ts, label) in [
-        (vec!["caption"], spec.caption.as_ref(), "题注"),
+    // 目录：旧写法 toc 1–3 一个样子（报告里写「目录（toc 1）」，和 Pith 一样）；分级写的各管各的
+    let toc_groups: Vec<(Vec<String>, Option<&TextStyle>, String)> = match &spec.toc {
+        None => Vec::new(),
+        Some(TocStyle::Same(ts)) => vec![(
+            vec!["toc 1".into(), "toc 2".into(), "toc 3".into()],
+            Some(ts),
+            "目录".into(),
+        )],
+        Some(TocStyle::Levels(v)) => v
+            .iter()
+            .map(|h| {
+                (
+                    vec![format!("toc {}", h.level)],
+                    Some(&h.style),
+                    format!("目录 {} 级", h.level),
+                )
+            })
+            .collect(),
+    };
+    let group = |names: &[&str], ts: Option<&'a TextStyle>, label: &str| {
         (
-            vec!["footnote text", "endnote text"],
+            names.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
+            ts,
+            label.to_string(),
+        )
+    };
+    let groups = [
+        group(&["caption"], spec.caption.as_ref(), "题注"),
+        group(
+            &["footnote text", "endnote text"],
             spec.footnote.as_ref(),
             "脚注 / 尾注",
         ),
-        (vec!["bibliography"], spec.bibliography.as_ref(), "参考文献"),
-        (
-            vec!["header", "footer"],
+        group(&["bibliography"], spec.bibliography.as_ref(), "参考文献"),
+        group(
+            &["header", "footer"],
             spec.header_footer.as_ref(),
             "页眉 / 页脚",
         ),
-        (vec!["toc 1", "toc 2", "toc 3"], spec.toc.as_ref(), "目录"),
-        (vec!["rl table text"], spec.table_text.as_ref(), "表格文字"),
-        (vec!["rl figure"], spec.figure.as_ref(), "图片与公式段落"),
-    ] {
+    ]
+    .into_iter()
+    .chain(toc_groups)
+    .chain([
+        group(&["rl table text"], spec.table_text.as_ref(), "表格文字"),
+        group(&["rl figure"], spec.figure.as_ref(), "图片与公式段落"),
+    ]);
+    for (names, ts, label) in groups {
         if let Some(ts) = ts {
             for n in names {
-                targets.push((n.to_string(), ts, format!("{label}（{n}）")));
+                let l = format!("{label}（{n}）");
+                targets.push((n, ts, l));
+            }
+        }
+    }
+    // 分级写的目录：缺的目录样式按 Word 的样子新建（逐级缩进、不随正文首行缩进），再套规范
+    if let Some(TocStyle::Levels(v)) = &spec.toc {
+        for h in v {
+            let name = format!("toc {}", h.level);
+            if book.id_by_name(&name).is_none() {
+                let id =
+                    crate::toc::create_style(&mut doc.root, &w, h.level, &normal, &book.styles);
+                rep.styles_created.push(format!("{name}（{id}）"));
+                book = Book::read(&doc, &w, spec);
             }
         }
     }
@@ -1622,6 +1670,12 @@ pub fn apply_with_plan(pkg: &mut Package, spec: &Spec, plan: &Plan) -> Result<Re
     }
     // 结构类要求（页眉、页码、三线表等）在格式排完之后做
     rep.structure = crate::structure::apply(pkg, spec, plan)?;
+    // 目录插进、删掉了段落（v0.4）：受保护的标记跟着挪（目录不在受保护的分节里）
+    if let Some(fe) = rep.structure.as_ref().and_then(|s| s.flow_edit) {
+        let at = fe.at.min(top_protected.len());
+        let end = (at + fe.removed).min(top_protected.len());
+        top_protected.splice(at..end, std::iter::repeat_n(false, fe.added));
+    }
     // 分节符都定下来以后，再看哪些段落已经另起一页
     rep.page_breaks_not_doubled = keep_single_page_breaks(pkg, &top_protected)?;
     rep.parts_changed = pkg.changed_parts().into_iter().map(String::from).collect();

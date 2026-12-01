@@ -198,7 +198,7 @@ fn full_spec() -> Value {
         "body": full_text_style(json!({ "line_spacing": null, "line_spacing_exact_pt": 20 })),
         "headings": [ full_text_style(json!({ "level": 1 })) ],
         "caption": ts(), "table_text": ts(), "figure": ts(), "footnote": ts(), "bibliography": ts(),
-        "header_footer": ts(), "toc": ts(),
+        "header_footer": ts(), "toc": [ full_text_style(json!({ "level": 1 })) ],
         "code": full_text_style(json!({ "style_names": ["代码"] })),
         "direct_formatting": { "strip_fonts": true, "strip_sizes": true, "strip_colors": false, "strip_paragraph_spacing": true, "keep_fonts": ["黑体"] },
         "update_fields_on_open": true,
@@ -207,7 +207,8 @@ fn full_spec() -> Value {
             "page_numbers": { "align": "center", "front_format": "upper_roman", "body_format": "decimal" },
             "body_on_odd_page": true, "three_line_tables": true,
             "footnote_numbering": { "format": "circled", "restart": "each_page" },
-            "tight_headings": [2], "duplex_from_pages": 30
+            "tight_headings": [2], "duplex_from_pages": 30,
+            "toc": { "depth": 3, "title": "目  录" }, "equation_numbers": true
         }
     })
 }
@@ -222,7 +223,8 @@ fn full_plan() -> Value {
             "front_start": { "paragraph": 3, "text": "摘要" },
             "body_start": { "paragraph": 8, "text": "1 引言" },
             "back_start": { "paragraph": 30, "text": "致谢" },
-            "duplex": true, "skip_tables": [2]
+            "duplex": true, "skip_tables": [2],
+            "toc_at": { "paragraph": 8, "text": "1 引言" }, "skip_equations": [12]
         }
     })
 }
@@ -261,6 +263,10 @@ fn every_spec_and_plan_we_have_fits_the_schema() {
     });
     assert_eq!(check("spec", &with_nulls), Vec::<String>::new());
     Spec::from_json(&with_nulls.to_string()).unwrap();
+    // 旧写法的目录（一个样子管 toc 1–3）照收
+    let old_toc = json!({ "name": "x", "toc": full_text_style(json!({})) });
+    assert_eq!(check("spec", &old_toc), Vec::<String>::new());
+    Spec::from_json(&old_toc.to_string()).unwrap();
 }
 
 #[test]
@@ -339,6 +345,14 @@ fn unknown_fields_and_bad_values_are_refused_by_both() {
             "页码形式",
         ),
         (json!({ "page": {} }), "没写名字"),
+        (
+            json!({ "name": "x", "structure": { "toc": { "depth": 0 } } }),
+            "目录级数",
+        ),
+        (
+            json!({ "name": "x", "toc": [ { "level": 1, "font": "黑体" } ] }),
+            "分级目录里多写的字段",
+        ),
     ] {
         assert!(!check("spec", &bad).is_empty(), "Schema 应不收：{why}");
         assert!(

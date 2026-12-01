@@ -38,6 +38,25 @@ pub struct HeadingStyle {
     pub style: TextStyle,
 }
 
+/// 目录各级的样子。旧写法 `{ ... }` 是 toc 1–3 一个样子（和 Pith 存下的规范一样）；
+/// v0.4 起能分级写 `[{ "level": 1, ... }, ...]`，只改写到的那几级。
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum TocStyle {
+    Same(TextStyle),
+    Levels(Vec<HeadingStyle>),
+}
+
+impl TocStyle {
+    /// (目录级别, 样子)
+    pub fn levels(&self) -> Vec<(u8, &TextStyle)> {
+        match self {
+            TocStyle::Same(ts) => (1..=3).map(|l| (l, ts)).collect(),
+            TocStyle::Levels(v) => v.iter().map(|h| (h.level, &h.style)).collect(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CodeStyle {
@@ -284,6 +303,35 @@ pub struct Structure {
     pub tight_headings: Vec<u8>,
     /// 多少页及以上双面印制（只用来给「单面 / 双面」一个默认值，排版器不看它）
     pub duplex_from_pages: Option<u32>,
+    /// 目录：有目录的按现在的标题更新条目，没有的在计划指定的位置生成（v0.4 新加）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toc: Option<TocBuild>,
+    /// 单独一行的公式后面带「（3.5）」这类编号的段：公式居中、编号靠右（v0.4 新加）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equation_numbers: Option<bool>,
+}
+
+/// 目录怎么排（`structure.toc`）。页码交给 Word 更新域时填，引擎不猜。
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TocBuild {
+    /// 目录收到几级标题（1–9）。不写：已有的目录照它原来的，新生成的收 3 级
+    pub depth: Option<u8>,
+    /// 新生成目录时加在前面的标题（用「TOC Heading」样式，不进目录）。不写是「目  录」，写空字符串就不加
+    pub title: Option<String>,
+}
+
+/// 新生成目录时默认的标题
+pub const TOC_TITLE: &str = "目  录";
+
+impl TocBuild {
+    pub fn title(&self) -> Option<&str> {
+        match self.title.as_deref() {
+            None => Some(TOC_TITLE),
+            Some(t) if t.trim().is_empty() => None,
+            Some(t) => Some(t),
+        }
+    }
 }
 
 impl Structure {
@@ -314,7 +362,8 @@ pub struct Spec {
     /// 参考文献段落（内置样式 Bibliography，Zotero 书目也用它）
     pub bibliography: Option<TextStyle>,
     pub header_footer: Option<TextStyle>,
-    pub toc: Option<TextStyle>,
+    /// 目录各级（toc 1–9）：旧的写法一个样子管 toc 1–3；v0.4 起能分级写
+    pub toc: Option<TocStyle>,
     pub code: Option<CodeStyle>,
     #[serde(default)]
     pub direct_formatting: DirectFormatting,
@@ -379,6 +428,18 @@ impl Spec {
                 )));
             }
         }
+        if let Some(TocStyle::Levels(v)) = &spec.toc {
+            for h in v {
+                if !(1..=9).contains(&h.level) {
+                    return Err(Error::BadSpec(format!("目录级别 {} 超出 1–9", h.level)));
+                }
+            }
+        }
+        if let Some(d) = st.toc.as_ref().and_then(|t| t.depth)
+            && !(1..=9).contains(&d)
+        {
+            return Err(Error::BadSpec(format!("目录收的标题级数 {d} 超出 1–9")));
+        }
         if st.tight_headings.iter().any(|l| !(2..=9).contains(l)) {
             return Err(Error::BadSpec(
                 "「紧跟上一级标题时不空」只对 2–9 级标题有意义".into(),
@@ -424,10 +485,14 @@ impl Spec {
                     &self.footnote,
                     &self.bibliography,
                     &self.header_footer,
-                    &self.toc,
                 ]
                 .into_iter()
                 .flatten(),
+            )
+            .chain(
+                self.toc
+                    .iter()
+                    .flat_map(|t| t.levels().into_iter().map(|(_, ts)| ts)),
             )
             .chain(self.code.iter().map(|c| &c.style))
     }
