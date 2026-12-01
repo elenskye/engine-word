@@ -29,7 +29,7 @@
   - 润色写回（`--test edit`）：44 份，原样写回 21676 段、随机改 1342 段（带引文的 166、表格格子 690、脚注尾注 12、页眉页脚 93），不过 0 处。
   - `real_word_count`：41 份（两份论文原稿、Pith 排过的 26 份、Pages 导出的 1 份、12 份公开样本）和 Word 自己数的一字不差（Word 的数在 `local/checks/word-counts.json`，`local/checks/word_counts.py` 借 Word 数）。合成样本：规矩样本 23 段逐段、6 份合成样本整份都和 Word 一样（`tests/wordcount.rs`，进 Git）。
 - Word（`--test word_app`，经已授权的五个路径，不弹授权）：七组全过：样本 5、v0.3 换过来的 12、改过的 3、用论文读出的 Markdown 生成的 4、排过的 13、改样式的 9、新补几样（更新目录、导出 PDF）17。第一次整组跑时 Word 在一份 715 段的大文件上卡了 300 秒，之后几份连着报「没有活动文档」；Word 空闲后逐组重跑全过，是 Word 自己卡住，不是文件的问题。
-- 在 PDF 里看了编号公式：重庆交通（编号在下一段 1 处、表格排的 2 处）、华中科大硕士、北科大都是公式居中、编号靠右（`local/runs/v0.4.0/word-check/extras/`）。北科大那一处第一版还靠左（只有 `vanish`，Word 用编号段的排法），改成两段都写以后对了（`decisions/0011`）。
+- 在 PDF 里看了编号公式：重庆交通（编号在下一段 1 处、表格排的 2 处）、华中科大硕士、北科大都是公式居中、编号靠右（PDF 在 `local/runs/v0.4.0/word-check/extras/`，发版清理后在废纸篓；要再看就重跑 `real_extras` 和 `word_app word_updates_tocs`）。北科大那一处第一版还靠左（只有 `vanish`，Word 用编号段的排法），改成两段都写以后对了（`decisions/0011`）。
 
 ## 未完成与已知问题
 
@@ -49,7 +49,7 @@
   ```
 
   engine-pdf、engine-web、engine-txt、engine-excel 的 push 写在各自的 `HANDOFF.md`；推了以后三家 App 换回钉 tag（见各 App 的 `HANDOFF.md`）。
-- **可选**：用户验收清单（`ROADMAP.md`）里 v0.4.0 那一条：在 Word 里看排好的论文和公开样本。
+- **可选**：用户验收清单（`ROADMAP.md`）里 v0.4.0 那一条：重排一遍，在 Word 里看排好的论文和公开样本。
 
 ## 下一轮
 

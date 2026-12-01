@@ -80,7 +80,7 @@
 
 - [ ] v0.2.0：生成的样本（`cargo run --example make_samples --features samples`，在 `samples/out/`）在 Word 里打开，不弹「修复」；读一份真实论文副本（`cargo run --example read -- <文件.docx>`，或 `cargo run --bin engine-word -- call word_read '{"file":"<文件>"}'`），编号和格式标记读起来对，「不能改」标得合理（参考文献表、引文、目录）；`word_find` 找几句论文里的话，位置对。
 - [ ] v0.3.0：在 Word 里看生成的样子：`local/word-check/` 里 Phase 2 的 5 份（素净、App 交的样子、模板），`local/runs/v0.3.0/word-check/` 里 Phase 3 换过来的 12 份、改过的 4 份（`edited-*.pdf`）和用真实论文读出的 Markdown 生成的 4 份（`created-from-*.pdf`）。~~带引文的段改完以后 Zotero「Refresh」照常~~（2026-12-01 本机 Claude 在 Word 里点过：照常，30 处「（改）」都在；之前卡住是 Zotero 9.0.3 自己的问题，见 `HANDOFF.md`）。
-- [ ] v0.4.0：在 Word 里打开 `local/runs/v0.4.0/extras/` 里排好的文件（打开时 Word 问「更新域」点「是」）：`cqu-v04-draft.docx`、`cqu-v04-final.docx` 看页眉页码、三线表、标题、目录、表注、脚注分隔线；`public-jufe_master.docx` 看公式编号和四线表；`public-hust_master_thesis.docx`、`public-cqjtu_bachelor.docx` 看编号在下一段、表格排的公式。`word_check` 的全文字数和 Word「字数统计」对一份。
+- [ ] v0.4.0：先排一遍（`ENGINE_WORD_REAL=local cargo test --release --features samples --test real real_extras -- --ignored`，写到 `local/runs/v0.4.0/extras/`；发版清理把上一次排的挪进了废纸篓），再在 Word 里打开（Word 问「更新域」点「是」）：`cqu-v04-draft.docx`、`cqu-v04-final.docx` 看页眉页码、三线表、标题、目录、表注、脚注分隔线；`public-jufe_master.docx` 看公式编号和四线表；`public-hust_master_thesis.docx`、`public-cqjtu_bachelor.docx` 看编号在下一段、表格排的公式。`word_check` 的全文字数和 Word「字数统计」对一份。
 - [ ] v0.5.0：Word 里看得到新留的批注；页图和 Word 里看到的一样。
 - [ ] v0.6.0：Pith 里排版 Agent 排同一份论文，结果和以前一样；Word 插件、引文照常。
 - [ ] v0.7.0：柚子读、改、生成 Word 照常；见字如面导出的 Word 和以前一样。
