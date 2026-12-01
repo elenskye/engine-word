@@ -1,6 +1,6 @@
 //! engine-word：Peck、Pith、Pomelo 共用的 Word 引擎。
 //!
-//! v0.2.0「底子与读」；v0.3.0「生成与润色」在做。设计见 `docs/design.md`，版本见 `ROADMAP.md`，工具包的接线见 `docs/toolkit.md`。
+//! v0.2.0「底子与读」；v0.3.0「生成与润色」；v0.4.0「排版与样式」在做。设计见 `docs/design.md`，版本见 `ROADMAP.md`，工具包的接线见 `docs/toolkit.md`。
 //!
 //! - `tools`：给 Agent 的工具包（`word_read`、`word_outline`、`word_find`、`word_create`，engine-core 的格式）；命令行 `engine-word`
 //! - `edit`（v0.3）：润色写回，只改不同的字，别的原样；写出前读回核对
@@ -9,28 +9,36 @@
 //! - `read`：按段落编号读给模型，带格式标记；脚注、页眉页脚、批注分开列
 //! - `find`：统一的 find（engine-core 的 `Finder`），位置是 `WordLoc`
 //! - `outline`：结构摘要（段落、样式用量、分节、表格）、`doc_text`、排版计划的预览
-//! - `verify`：用另一个解析器抽取各部件的文字和结构，比对前后
+//! - `verify`：用另一个解析器抽取各部件的文字和结构，比对前后；核对规范是否生效、受保护分节的外观、段前分页、自带缩进（v0.4）；`verify_all` 是排版结果的全部核对，结构类的在 `verify_structure`
 //! - `legacy`：.doc、.rtf、.odt、Pages 只读文字（借 macOS 的 textutil 和 Pages）；`legacy::open` 认格式后打开
-//! - `plan`：排版计划的格式（v0.4 的排版用，`outline::preview` 也用）
+//! - `spec`、`plan`（v0.4）：排版规范（学校要求，可序列化）和这一份文档的排版计划（样式映射、按文字认的题注、受保护的分节、分区）
+//! - `format`（v0.4）：按规范和计划排版，只改格式不改文字；`structure`：结构类排版（页眉、页码、三线表……，Phase 3 搬）
+//! - `checks`（v0.4）：只检查不改的项（摘要字数、关键词个数、参考文献条数、图表按章编号）；`report`：排版报告（中文 Markdown）
 //! - `package`：.docx 的 OPC 压缩包，没改的部件按原压缩字节复制
 //! - `xml`：可编辑的 XML 树，没改的标签和文字按原字节写回
 //! - `samples`（feature `samples`）：代码生成的样本文档
 
+pub mod checks;
 pub mod create;
 pub mod document;
 pub mod edit;
 pub mod error;
 pub mod find;
+pub mod format;
 pub mod legacy;
 pub mod neutral;
 pub mod outline;
 pub mod package;
 pub mod plan;
 pub mod read;
+pub mod report;
 #[cfg(feature = "samples")]
 pub mod samples;
+pub mod spec;
+pub mod structure;
 pub mod tools;
 pub mod verify;
+pub mod verify_structure;
 pub mod xml;
 
 pub use document::{Document, sniff};

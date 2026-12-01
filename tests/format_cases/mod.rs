@@ -1,0 +1,193 @@
+//! 排版和 Pith docx-engine 的对照（v0.4.0）：照 `tools/pith-baseline format` 的做法用本引擎排一遍，逐项比。
+//! 样本（`tests/format_baseline.rs`）和真实副本（`tests/real.rs`）共用。
+//!
+//! 每个用例比：输入一样；排出的文件逐字节一样（不一样时列出哪几个部件不同）；`Report`、保真问题、规范核对、
+//! 只检查的项、报告的 Markdown 都一样。规范里有结构类要求的用例，Phase 3 搬结构类排版之前要报 `Unsupported`。
+
+use std::path::Path;
+
+use engine_word::package::Package;
+use engine_word::plan::Plan;
+use engine_word::spec::Spec;
+use engine_word::{Error, checks, format, outline, report, verify};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+pub fn hex(b: &[u8]) -> String {
+    Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+
+#[derive(Default)]
+pub struct Tally {
+    /// 和对照一样的用例
+    pub same: Vec<String>,
+    /// 有结构类要求、这一期还排不了的用例（报的是 Unsupported）
+    pub later: Vec<String>,
+    /// 哪里不一样
+    pub problems: Vec<String>,
+}
+
+type Only = Vec<(checks::Kind, Option<f64>, Option<f64>)>;
+
+/// 和 `tools/pith-baseline` 的 `format_case` 同一个顺序
+fn run(
+    input: &[u8],
+    spec: &Spec,
+    plan: &Plan,
+    only: &Only,
+) -> Result<(Value, Vec<u8>, String), Error> {
+    let original = Package::read(input)?;
+    let mut pkg = original.clone();
+    let rep = format::apply_with_plan(&mut pkg, spec, plan)?;
+    let bytes = pkg.write()?;
+    let after = Package::read(&bytes)?;
+    let (problems, spec_checks) = verify::verify_all(&original, &after, spec, plan)?;
+    let o = outline::read(&after)?;
+    let outcomes: Vec<checks::Outcome> = only
+        .iter()
+        .map(|(k, min, max)| checks::run(&o, *k, *min, *max))
+        .collect();
+    let md = report::markdown(Some(&rep), &problems, &spec_checks);
+    let v = json!({
+        "output": {
+            "sha256": hex(&bytes),
+            "parts": after.entries.iter().map(|e| json!([e.name, hex(&e.data)])).collect::<Vec<_>>(),
+        },
+        "report": serde_json::to_value(&rep).unwrap(),
+        "delivered": problems.is_empty(),
+        "problems": serde_json::to_value(&problems).unwrap(),
+        "checks": serde_json::to_value(&spec_checks).unwrap(),
+        "only_checks": serde_json::to_value(&outcomes).unwrap(),
+    });
+    Ok((v, bytes, md))
+}
+
+fn parts_differ(want: &Value, got: &Value) -> String {
+    let list = |v: &Value| -> Vec<(String, String)> {
+        v.as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|p| {
+                        (
+                            p[0].as_str().unwrap().to_string(),
+                            p[1].as_str().unwrap().to_string(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let (w, g) = (list(want), list(got));
+    if w.iter().map(|p| &p.0).ne(g.iter().map(|p| &p.0)) {
+        return "部件的名单或顺序不同".into();
+    }
+    let diff: Vec<&str> = w
+        .iter()
+        .zip(&g)
+        .filter(|(a, b)| a.1 != b.1)
+        .map(|(a, _)| a.0.as_str())
+        .collect();
+    if diff.is_empty() {
+        "各部件一样、压缩包的字节不同".into()
+    } else {
+        format!("不同的部件：{}", diff.join("、"))
+    }
+}
+
+/// 跑 `cases` 里的每个用例，和 `baseline` 目录下 pith-baseline 写的结果比。`doc` 按名字生成样本（`sample` 这类）。
+pub fn check_all(cases: &Path, baseline: &Path, doc: &dyn Fn(&str) -> Vec<u8>) -> Tally {
+    let list: Value =
+        serde_json::from_slice(&std::fs::read(cases).expect("读 cases.json")).unwrap();
+    let root = cases
+        .parent()
+        .unwrap()
+        .join(list["root"].as_str().unwrap_or("."));
+    let read = |rel: &str| std::fs::read(root.join(rel)).unwrap_or_else(|e| panic!("{rel}：{e}"));
+    let only_list: Value = match list["checks_file"].as_str() {
+        Some(f) => serde_json::from_slice(&read(f)).unwrap(),
+        None => list["checks"].clone(),
+    };
+    let only: Only = only_list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                serde_json::from_value(c["kind"].clone()).unwrap(),
+                c["min"].as_f64(),
+                c["max"].as_f64(),
+            )
+        })
+        .collect();
+    let mut tally = Tally::default();
+    for c in list["cases"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap().to_string();
+        let want: Value = serde_json::from_slice(
+            &std::fs::read(baseline.join(format!("{name}.json")))
+                .unwrap_or_else(|e| panic!("{name} 的对照：{e}")),
+        )
+        .unwrap();
+        let input = match (c["doc"].as_str(), c["file"].as_str()) {
+            (Some(d), _) => doc(d),
+            (None, Some(f)) => read(f),
+            _ => panic!("{name}：doc 或 file 写得不对"),
+        };
+        let mut bad = |what: String| tally.problems.push(format!("{name}：{what}"));
+        if hex(&input) != want["input_sha256"].as_str().unwrap() {
+            bad("输入和对照的不是同一个文件".into());
+            continue;
+        }
+        let text = |k: &str| c[k].as_str().map(|f| String::from_utf8(read(f)).unwrap());
+        let spec = Spec::from_json(&text("spec").unwrap()).unwrap();
+        let plan = text("plan").map_or_else(Plan::default, |p| Plan::from_json(&p).unwrap());
+        let result = run(&input, &spec, &plan, &only);
+        if !spec.structure.is_empty() {
+            // 结构类排版 Phase 3 才搬：现在要清楚地报「排不了」，不能排出半成品
+            match result {
+                Err(Error::Unsupported(_)) => tally.later.push(name),
+                Err(e) => bad(format!("有结构类要求，应报 Unsupported，报的是 {e:?}")),
+                Ok(_) => bad("有结构类要求，应报 Unsupported，却排出了文件".into()),
+            }
+            continue;
+        }
+        let (got, bytes, md) = match result {
+            Ok(r) => r,
+            Err(e) => {
+                bad(format!("排版出错：{e:?}（对照：{}）", want["error"]));
+                continue;
+            }
+        };
+        let before = tally.problems.len();
+        let mut bad = |what: String| tally.problems.push(format!("{name}：{what}"));
+        if got["output"]["sha256"] != want["output"]["sha256"] {
+            bad(format!(
+                "排出的文件和对照不一样（{}）",
+                parts_differ(&want["output"]["parts"], &got["output"]["parts"])
+            ));
+        }
+        for k in ["report", "delivered", "problems", "checks", "only_checks"] {
+            if got[k] != want[k] {
+                bad(format!(
+                    "{k} 不一样：\n  对照 {}\n  现在 {}",
+                    want[k], got[k]
+                ));
+            }
+        }
+        let want_md =
+            String::from_utf8(std::fs::read(baseline.join(format!("{name}.md"))).unwrap()).unwrap();
+        if md != want_md {
+            bad("报告的 Markdown 不一样".into());
+        }
+        let want_docx = std::fs::read(baseline.join(format!("{name}.docx"))).unwrap();
+        if bytes != want_docx {
+            bad("排出的文件和对照里存的 .docx 不一样".into());
+        }
+        if tally.problems.len() == before {
+            tally.same.push(name);
+        }
+    }
+    tally
+}

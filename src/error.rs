@@ -57,7 +57,7 @@ pub enum Error {
     File(String),
     /// 文档缺少要用的部件（包内路径）
     Missing(String),
-    /// 排版计划或规范不合格；内容是一句中文说明
+    /// 排版规范或计划不合格，或计划要的样式文档里没有、也建不了；内容是一句中文说明
     BadSpec(String),
     /// 这个版本或这台机器做不到；内容是一句中文说明
     Unsupported(String),
@@ -202,7 +202,7 @@ impl fmt::Display for Error {
             Error::Locked => f.write_str("这份 Word 文件加了打开密码，打不开"),
             Error::File(_) => f.write_str("读不了这个文件：不存在，或者没有权限"),
             Error::Missing(p) => write!(f, "文档缺少部件：{p}"),
-            Error::BadSpec(why) => write!(f, "排版计划有误：{why}"),
+            Error::BadSpec(why) => write!(f, "排版规范或计划有误：{why}"),
             Error::Unsupported(why) => f.write_str(why),
             Error::AppMissing(app) => write!(f, "这台 Mac 没装 {app}"),
             Error::AutomationDenied(app) => write!(

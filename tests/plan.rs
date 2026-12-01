@@ -1,9 +1,13 @@
 //! 真实论文才有的情况：粘贴来的正文样式、手动题注、靠直接格式排版的封面。只用合成文档。
+//!
+//! 从 Pith docx-engine `tests/` 原样搬来（v0.4.0 Phase 2），只换了路径（`fixture` → `samples`）。
 
-use docx_engine::package::Package;
-use docx_engine::plan::Plan;
-use docx_engine::spec::{same_font, Spec};
-use docx_engine::{fixture, format, verify};
+#![cfg(feature = "samples")]
+
+use engine_word::package::Package;
+use engine_word::plan::Plan;
+use engine_word::spec::{Spec, same_font};
+use engine_word::{format, samples, verify};
 
 const SPEC: &str = r#"{
   "name": "测试规范（仿某校要求）",
@@ -32,7 +36,7 @@ fn plan() -> Plan {
 }
 
 fn real_like() -> Package {
-    Package::read(&fixture::build_real_like().write().unwrap()).unwrap()
+    Package::read(&samples::build_real_like().write().unwrap()).unwrap()
 }
 
 fn run(plan: &Plan) -> (Package, Package, format::Report) {
@@ -46,24 +50,44 @@ fn run(plan: &Plan) -> (Package, Package, format::Report) {
 #[test]
 fn real_like_document_is_formatted_with_plan() {
     let (before, after, rep) = run(&plan());
-    let fidelity = verify::compare(&verify::snapshot(&before).unwrap(), &verify::snapshot(&after).unwrap());
+    let fidelity = verify::compare(
+        &verify::snapshot(&before).unwrap(),
+        &verify::snapshot(&after).unwrap(),
+    );
     assert!(fidelity.is_empty(), "{fidelity:?}");
     let protected = verify::check_protected(&before, &after, &plan()).unwrap();
     assert!(protected.is_empty(), "{protected:?}");
     let checks = verify::check_spec_with_plan(&after, &spec(), &plan()).unwrap();
     let failed: Vec<_> = checks.iter().filter(|c| !c.ok).collect();
     assert!(failed.is_empty(), "{failed:?}");
-    assert!(checks.iter().any(|c| c.item == "正文：行距") && checks.iter().any(|c| c.item == "1 级标题：段前分页"));
+    assert!(
+        checks.iter().any(|c| c.item == "正文：行距")
+            && checks.iter().any(|c| c.item == "1 级标题：段前分页")
+    );
 
-    assert_eq!(rep.remapped.get("normal (web) → normal（样式映射）"), Some(&2), "{:?}", rep.remapped);
+    assert_eq!(
+        rep.remapped.get("normal (web) → normal（样式映射）"),
+        Some(&2),
+        "{:?}",
+        rep.remapped
+    );
     assert_eq!(rep.remapped.get("p1 → normal（样式映射）"), Some(&1));
-    assert_eq!(rep.remapped.get("normal (web) → caption（文字规则）"), Some(&1));
+    assert_eq!(
+        rep.remapped.get("normal (web) → caption（文字规则）"),
+        Some(&1)
+    );
     assert_eq!(rep.protected_paragraphs, 4);
     assert!(rep.frozen_properties > 0);
 
     let doc = after.get_str("word/document.xml").unwrap();
-    assert!(doc.contains(r#"<w:rFonts w:ascii="SimHei" w:eastAsia="SimHei" w:hAnsi="SimHei"/><w:b/>"#), "「关键词：」的黑体是有意的，应保留");
-    assert!(!doc.contains(r#"w:eastAsia="SimSun""#), "与正文相同的直接字体应清除");
+    assert!(
+        doc.contains(r#"<w:rFonts w:ascii="SimHei" w:eastAsia="SimHei" w:hAnsi="SimHei"/><w:b/>"#),
+        "「关键词：」的黑体是有意的，应保留"
+    );
+    assert!(
+        !doc.contains(r#"w:eastAsia="SimSun""#),
+        "与正文相同的直接字体应清除"
+    );
     assert!(doc.contains(r#"<w:pgMar w:top="1701" w:right="1417" w:bottom="1417" w:left="1417" w:header="907" w:footer="850" w:gutter="567"/>"#), "{doc}");
     // 封面的空标题 1 不应因「标题换页」而多出一页
     assert!(doc.contains(r#"<w:pageBreakBefore w:val="0"/>"#));
@@ -75,9 +99,15 @@ fn real_like_document_is_formatted_with_plan() {
 fn caption_rule_skips_long_sentences() {
     let (_, after, _) = run(&plan());
     let doc = after.get_str("word/document.xml").unwrap();
-    let caption = doc.split("<w:p>").find(|p| p.contains("图1   示例图")).unwrap();
+    let caption = doc
+        .split("<w:p>")
+        .find(|p| p.contains("图1   示例图"))
+        .unwrap();
     assert!(caption.contains(r#"<w:pStyle w:val="a5"/>"#), "{caption}");
-    let sentence = doc.split("<w:p>").find(|p| p.contains("图 1 展示了")).unwrap();
+    let sentence = doc
+        .split("<w:p>")
+        .find(|p| p.contains("图 1 展示了"))
+        .unwrap();
     assert!(!sentence.contains("pStyle"), "{sentence}");
 }
 
@@ -96,8 +126,18 @@ fn cover_changes_without_protection_are_caught() {
 fn unformatted_document_fails_new_checks() {
     let doc = real_like();
     let checks = verify::check_spec_with_plan(&doc, &spec(), &plan()).unwrap();
-    let failed: Vec<&str> = checks.iter().filter(|c| !c.ok).map(|c| c.item.as_str()).collect();
-    for item in ["正文：行距", "1 级标题：段前分页", "第 2 节：页边距", "排版计划：需映射的样式已不再使用", "排版计划：按文字识别的段落已套用目标样式"] {
+    let failed: Vec<&str> = checks
+        .iter()
+        .filter(|c| !c.ok)
+        .map(|c| c.item.as_str())
+        .collect();
+    for item in [
+        "正文：行距",
+        "1 级标题：段前分页",
+        "第 2 节：页边距",
+        "排版计划：需映射的样式已不再使用",
+        "排版计划：按文字识别的段落已套用目标样式",
+    ] {
         assert!(failed.contains(&item), "{item} 应不通过：{failed:?}");
     }
 }
@@ -107,7 +147,11 @@ fn formatting_with_plan_is_idempotent() {
     let (_, once, _) = run(&plan());
     let mut twice = once.clone();
     let rep = format::apply_with_plan(&mut twice, &spec(), &plan()).unwrap();
-    assert!(rep.parts_changed.is_empty(), "第二次又改了：{:?}", rep.parts_changed);
+    assert!(
+        rep.parts_changed.is_empty(),
+        "第二次又改了：{:?}",
+        rep.parts_changed
+    );
     assert_eq!(rep.frozen_properties, 0);
 }
 
@@ -124,6 +168,10 @@ fn bad_plans_are_rejected() {
 
 #[test]
 fn chinese_font_names_have_aliases() {
-    assert!(same_font("宋体", "SimSun") && same_font("黑体", "simhei") && same_font("Times New Roman", "times new roman"));
+    assert!(
+        same_font("宋体", "SimSun")
+            && same_font("黑体", "simhei")
+            && same_font("Times New Roman", "times new roman")
+    );
     assert!(!same_font("宋体", "黑体"));
 }

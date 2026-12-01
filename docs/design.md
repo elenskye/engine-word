@@ -70,7 +70,7 @@
 - `sniff(&bytes) -> Format`：只看文件头和部件名，App 拿它分流。`Format` = `Docx`、`Encrypted`、`Doc`、`Rtf`、`Odt`、`Pages`、`OtherZip`、`Unknown`。加密的 Word 是 OLE 复合文档、里面有 `EncryptedPackage`；.doc 有 `WordDocument`；只在字节里找这两个 UTF-16 的流名，不解析复合文档。
 - `Error`：`NotDocx { found: Format }`、`Damaged { part, detail }`、`Locked`、`File`、`Missing(部件)`、`BadSpec`、`Unsupported(说明)`、`AppMissing`、`AutomationDenied`、`Timeout`、`Internal`，`kind()` 和 §1 的错误种类同名（`Missing` 也算 `damaged`）。`Display` 是一句中文，只带包里的部件名、不带文件路径；解析器的原话在 `detail()`，只进日志。Strict Open XML 报 `unsupported`，请用户另存为普通的 .docx。
 - `package::Package`、`xml::XmlDoc` 和 `package::{relationships, story_parts}` 照 Pith 原样公开，名字和字段不改，Pith 接入时直接换路径。
-- `outline`（`read`、`preview`、`doc_text`、`snippet` 和它们的类型）、`plan::Plan`、`verify`（`snapshot`、`story_of`、`compare`、`may_change`）照 Pith 原样搬，JSON 字段不改；`verify` 里核对规范是否生效的部分跟排版在 v0.4 搬。`Document` 上有 `outline()`、`text()`、`read()`、`snapshot()`。
+- `outline`（`read`、`preview`、`doc_text`、`snippet` 和它们的类型）、`plan::Plan`、`verify`（`snapshot`、`story_of`、`compare`、`may_change`）照 Pith 原样搬，JSON 字段不改；`verify` 里核对规范是否生效的部分跟排版在 v0.4 搬（见下面 v0.4 一条）。`Document` 上有 `outline()`、`text()`、`read()`、`snapshot()`。
 - `read::ReadOptions { from, limit, parts: Parts { body, notes, headers, comments }, view: View::{Marked, Plain} }` → `Reading { total, paras, next, tables, notes, headers, comments, counts }`，`Reading::to_text()` 是给模型的写法（§4）。
 - `legacy::{text, text_at, pages_to_docx, pages_to_docx_at}`（`decisions/0003`），都收 `&Cancel`（engine-core 的，根上再导出）。`legacy::open` / `open_at` → `Opened::{Word { format, doc }, Text(Text)}`，上面有 `format()`、`document()`、`read()`、`find()`：工具包从这里进。
 - `ReadOptions` 加了 `max_chars`（默认 2 万）和 `ReadOptions::ALL`（整份读）；`Para.at`；`Reading::content()`、`rest()`（`to_text` = 这两样加「接着读」）；`read::from_text`（只有文字的旧格式照同样的编号读）。读过头报 `BadRange`。
@@ -78,6 +78,7 @@
 - `Error` 加了 `BadRange`、`Cancelled` 和 `hint()`、`retry()`；`Format` 能序列化（`docx`、`pages`……）、有 `label()`。
 - `tools::{toolkit, manifest, call}`，命令行 `src/bin/engine-word.rs`。
 - v0.3：`neutral`（`Doc`、`from_markdown`，§3）、`create::docx`（§3）、`edit::{apply, Edit, In, Edited, Changed, Rejected}`（§5）；`read::Para` 加 `key`、`locked`；`Error` 加 `BadDoc`、`VerifyFailed`、`ParaMismatch`、`NotEditable`；`read::HeaderKind` 能反序列化、默认 `Default`。
+- v0.4（Phase 2 起）：`spec::Spec`（和它的各个部分、`same_font`、`cm_to_twips`）、`format::{apply, apply_with_plan, Report}`、`verify::{check_spec, check_spec_with_plan, check_protected, check_own_indents, check_page_breaks, verify_all, Check}`、`checks::{run, word_count, Kind, Outcome}`、`report::markdown` 照 Pith 原样搬，名字、JSON 字段、报告的写法都不改，Pith 接入时只换路径；规范没有结构类要求时排出的文件和 docx-engine 逐字节一样。`structure`（`apply`、`StructReport`）、`verify_structure`（`compare`、`check`）这一期只搬了格式排版要用的（子元素顺序、报告的类型），规范里有结构类要求时报 `Unsupported`，Phase 3 搬全。`Error::BadSpec` 的说法改成「排版规范或计划有误：…」（规范和计划都用它）。
 
 ```rust
 let doc = Document::open(&bytes)?;          // NotDocx / Damaged / Locked 分开报（已做）
@@ -212,7 +213,7 @@ Look   = fonts、colors、size_pt、line、title_align、page（纸张、横向�
 | --- | --- |
 | `xml`、`package` | v0.2 进引擎（底子） |
 | `outline`（含 `doc_text`、`preview`）、`verify` | v0.2 进引擎 |
-| `format`、`structure`、`verify_structure`、`plan`、`spec`、`checks`、`report` | v0.4 进引擎 |
+| `format`、`structure`、`verify_structure`、`plan`、`spec`、`checks`、`report` | v0.4 进引擎（`plan` 在 v0.2 先搬；Phase 2 搬 `spec`、`format`、`checks`、`report` 和 `verify` 的后一半，Phase 3 搬结构类） |
 | `fixture`、`spec/thesis-sample.json`（合成的规范） | v0.2 进引擎的 `samples` |
 | `main.rs`（命令行） | 不搬，换成引擎的命令行（`apply`、`verify` 变成 `word_format` 和核对） |
 | `cite/`、`vba`、`template` | 留在 Pith |

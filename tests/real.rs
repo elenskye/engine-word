@@ -12,6 +12,12 @@
 //! 工具包（Phase 5）：`word_read` 照 `next` 一页页读完，段落不重不漏，脚注、批注合起来一条不少；
 //! 从每份文件里挑段落截一句去 `word_find`，要在原处找到；`word_outline` 出得来。
 //! 段落的稳定编号（v0.3 Phase 1）：分页读的和整份读的一样、一份文件里不重。
+//!
+//! 排版（v0.4，`real_format`）：`<ENGINE_WORD_REAL>/real-thesis/format-cases.json` 的每个用例（论文、规范、计划）
+//! 用本引擎排一遍，和 `<对照>/v0.4/format/`（`tools/pith-baseline format` 写的）比：排出的文件逐字节一样，报告、
+//! 保真问题、规范核对、只检查的项都一样。带结构类要求的 Phase 3 之前报 `Unsupported`。
+//!
+//!   ENGINE_WORD_REAL=local cargo test --test real real_format -- --ignored --nocapture
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -24,6 +30,8 @@ use engine_word::{Document, Error, Format, legacy, outline, sniff, verify, xml};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
+
+mod format_cases;
 
 /// Pith `tests/outline.rs` 里的计划，对照的 preview 是用它生成的
 const PLAN: &str = r#"{
@@ -450,4 +458,31 @@ fn real_files() {
     println!("共 {} 份（.docx {docx} 份），不过 {failed} 份", list.len());
     assert!(docx > 0, "{} 下没找到 .docx", root.display());
     assert_eq!(failed, 0);
+}
+
+#[test]
+#[ignore = "真实副本只在本机：ENGINE_WORD_REAL=<目录>"]
+fn real_format() {
+    let Some(root) = std::env::var_os("ENGINE_WORD_REAL").map(PathBuf::from) else {
+        panic!("先设 ENGINE_WORD_REAL=<放真实副本的目录>");
+    };
+    let baseline = std::env::var_os("ENGINE_WORD_BASELINE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("baseline"));
+    let t = format_cases::check_all(
+        &root.join("real-thesis/format-cases.json"),
+        &baseline.join("v0.4/format"),
+        &|d: &str| panic!("真实副本的用例不该用样本 {d}"),
+    );
+    for n in &t.same {
+        println!("✓ {n}：和 Pith 逐字节一样");
+    }
+    for n in &t.later {
+        println!("… {n}：有结构类要求，Phase 3 搬了再比");
+    }
+    for p in &t.problems {
+        println!("✗ {p}");
+    }
+    assert!(t.problems.is_empty());
+    assert!(!t.same.is_empty());
 }

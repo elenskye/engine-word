@@ -2,11 +2,15 @@
 //! - 段前分页叠在已有的分页上（分节符后隔着空段落、上一段以分页符结尾）多出空白页；一个标题分两段写被拆到两页。
 //! - 表格里用参考文献样式的段落继承了缩进，窄单元格里的字被挤断。
 //! - 正文改成按字符缩进后，参考文献、编号列表自带的悬挂缩进被继承来的字符缩进盖掉；参考文献跟着正文两端对齐。
+//!
+//! 从 Pith docx-engine `tests/` 原样搬来（v0.4.0 Phase 2），只换了路径（`fixture` → `samples`）。
 
-use docx_engine::package::Package;
-use docx_engine::plan::Plan;
-use docx_engine::spec::Spec;
-use docx_engine::{fixture, format, verify};
+#![cfg(feature = "samples")]
+
+use engine_word::package::Package;
+use engine_word::plan::Plan;
+use engine_word::spec::Spec;
+use engine_word::{format, samples, verify};
 
 const SPEC: &str = r#"{
   "name": "段前分页测试",
@@ -19,24 +23,41 @@ const SPEC: &str = r#"{
 const ITEM: &str = "段前分页：不多出空白页、不拆开标题";
 
 fn para(style: Option<&str>, ppr: &str, text: &str, page_break_after: bool) -> String {
-    let style = style.map(|s| format!(r#"<w:pStyle w:val="{s}"/>"#)).unwrap_or_default();
-    let ppr = if style.is_empty() && ppr.is_empty() { String::new() } else { format!("<w:pPr>{style}{ppr}</w:pPr>") };
-    let run = if text.is_empty() { String::new() } else { format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#) };
-    let brk = if page_break_after { r#"<w:r><w:br w:type="page"/></w:r>"# } else { "" };
+    let style = style
+        .map(|s| format!(r#"<w:pStyle w:val="{s}"/>"#))
+        .unwrap_or_default();
+    let ppr = if style.is_empty() && ppr.is_empty() {
+        String::new()
+    } else {
+        format!("<w:pPr>{style}{ppr}</w:pPr>")
+    };
+    let run = if text.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#)
+    };
+    let brk = if page_break_after {
+        r#"<w:r><w:br w:type="page"/></w:r>"#
+    } else {
+        ""
+    };
     format!("<w:p>{ppr}{run}{brk}</w:p>")
 }
 
 const SECT: &str = r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1701" w:right="1418" w:bottom="1418" w:left="1418" w:header="907" w:footer="850" w:gutter="0"/></w:sectPr>"#;
 
 fn bib_cell(text: &str) -> String {
-    format!(r#"<w:tc><w:tcPr><w:tcW w:w="800" w:type="dxa"/></w:tcPr>{}</w:tc>"#, para(Some("Bibliography"), "", text, false))
+    format!(
+        r#"<w:tc><w:tcPr><w:tcW w:w="800" w:type="dxa"/></w:tcPr>{}</w:tc>"#,
+        para(Some("Bibliography"), "", text, false)
+    )
 }
 
 /// 仿真实论文：封面一节；摘要、目录、引言前都已经用分节符或分页符另起一页；一个标题分两段写；
 /// 数据表格的单元格用参考文献样式；致谢是新一节的第一段。`protect_cover` 时封面一节里也有叠在一起的分页。
 fn doc(protect_cover: bool) -> Package {
-    use fixture::sid::H1;
-    let mut pkg = fixture::build_thesis_like();
+    use samples::sid::H1;
+    let mut pkg = samples::build_thesis_like();
     let table = format!(
         r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="auto"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="800"/><w:gridCol w:w="800"/></w:tblGrid><w:tr>{}{}</w:tr><w:tr>{}{}</w:tr></w:tbl>"#,
         bib_cell("模型"),
@@ -44,7 +65,15 @@ fn doc(protect_cover: bool) -> Package {
         bib_cell("线性回归"),
         bib_cell("0.789")
     );
-    let cover_extra = if protect_cover { [para(None, "", "封面附页", true), para(Some(H1), r#"<w:pageBreakBefore/>"#, "封面标题", false)].concat() } else { String::new() };
+    let cover_extra = if protect_cover {
+        [
+            para(None, "", "封面附页", true),
+            para(Some(H1), r#"<w:pageBreakBefore/>"#, "封面标题", false),
+        ]
+        .concat()
+    } else {
+        String::new()
+    };
     let body = [
         para(None, "", "某某大学本科毕业论文", false),
         cover_extra,
@@ -71,13 +100,16 @@ fn doc(protect_cover: bool) -> Package {
     .concat();
     let xml = pkg.get_str("word/document.xml").unwrap();
     let (head, _) = xml.split_once("<w:body>").unwrap();
-    pkg.set("word/document.xml", format!("{head}<w:body>{body}</w:body></w:document>").into_bytes());
+    pkg.set(
+        "word/document.xml",
+        format!("{head}<w:body>{body}</w:body></w:document>").into_bytes(),
+    );
     // 正文样式原来不两端对齐（同真实论文），参考文献原来左对齐
     let styles = pkg.get_str("word/styles.xml").unwrap().replacen(r#"<w:widowControl w:val="0"/><w:jc w:val="both"/>"#, r#"<w:widowControl w:val="0"/>"#, 1).replace(
         "</w:styles>",
         &format!(
             r#"<w:style w:type="paragraph" w:styleId="Bibliography"><w:name w:val="Bibliography"/><w:basedOn w:val="{}"/><w:pPr><w:ind w:left="504" w:hanging="504"/></w:pPr></w:style></w:styles>"#,
-            fixture::sid::NORMAL
+            samples::sid::NORMAL
         ),
     );
     pkg.set("word/styles.xml", styles.into_bytes());
@@ -94,8 +126,13 @@ fn run(before: &Package, plan: &Plan) -> (Package, format::Report) {
 /// 含这段文字的那个段落（从 `<w:p>` 到 `</w:p>`）
 fn paragraph_with(pkg: &Package, text: &str) -> String {
     let xml = pkg.get_str("word/document.xml").unwrap();
-    let at = xml.find(&format!(">{text}</w:t>")).unwrap_or_else(|| panic!("没有「{text}」"));
-    let start = xml[..at].rfind("<w:p>").or_else(|| xml[..at].rfind("<w:p ")).unwrap();
+    let at = xml
+        .find(&format!(">{text}</w:t>"))
+        .unwrap_or_else(|| panic!("没有「{text}」"));
+    let start = xml[..at]
+        .rfind("<w:p>")
+        .or_else(|| xml[..at].rfind("<w:p "))
+        .unwrap();
     let end = at + xml[at..].find("</w:p>").unwrap();
     xml[start..end].to_string()
 }
@@ -120,9 +157,13 @@ fn page_breaks_are_not_doubled_and_titles_stay_together() {
     let spec = Spec::from_json(SPEC).unwrap();
     let (problems, checks) = verify::verify_all(&before, &after, &spec, &Plan::default()).unwrap();
     assert!(problems.is_empty(), "{problems:#?}");
-    assert!(checks.iter().all(|c| c.ok), "{:#?}", checks.iter().filter(|c| !c.ok).collect::<Vec<_>>());
+    assert!(
+        checks.iter().all(|c| c.ok),
+        "{:#?}",
+        checks.iter().filter(|c| !c.ok).collect::<Vec<_>>()
+    );
     assert!(checks.iter().any(|c| c.item == ITEM && c.ok));
-    let md = docx_engine::report::markdown(Some(&rep), &problems, &checks);
+    let md = engine_word::report::markdown(Some(&rep), &problems, &checks);
     assert!(md.contains("不再加段前分页：4 处"), "{md}");
 }
 
@@ -132,13 +173,22 @@ fn checker_catches_doubled_page_breaks() {
     let (after, _) = run(&before, &Plan::default());
     // 改坏：把「段前不分页」全部去掉，规范要求的段前分页又叠在已有的分页上
     let mut broken = after.clone();
-    let xml = broken.get_str("word/document.xml").unwrap().replace(r#"<w:pageBreakBefore w:val="0"/>"#, "");
+    let xml = broken
+        .get_str("word/document.xml")
+        .unwrap()
+        .replace(r#"<w:pageBreakBefore w:val="0"/>"#, "");
     broken.set("word/document.xml", xml.into_bytes());
     let broken = Package::read(&broken.write().unwrap()).unwrap();
     let checks = verify::check_page_breaks(&before, &broken).unwrap();
     let c = checks.iter().find(|c| c.item == ITEM).unwrap();
     assert!(!c.ok);
-    assert!(c.detail.starts_with("4 处") && c.detail.contains("「摘  要」") && c.detail.contains("「分两段写的后半」"), "{}", c.detail);
+    assert!(
+        c.detail.starts_with("4 处")
+            && c.detail.contains("「摘  要」")
+            && c.detail.contains("「分两段写的后半」"),
+        "{}",
+        c.detail
+    );
 }
 
 #[test]
@@ -160,11 +210,14 @@ fn bibliography_style_in_table_cells_becomes_table_text() {
     let (after, rep) = run(&before, &Plan::default());
     for t in ["模型", "RMSE", "线性回归", "0.789"] {
         let p = paragraph_with(&after, t);
-        assert!(p.contains(r#"<w:pStyle w:val="RLTableText"/>"#), "「{t}」：{p}");
+        assert!(
+            p.contains(r#"<w:pStyle w:val="RLTableText"/>"#),
+            "「{t}」：{p}"
+        );
         assert!(!p.contains("<w:ind "), "「{t}」不该再有缩进：{p}");
     }
     assert_eq!(rep.table_bib_paragraphs, 4);
-    let md = docx_engine::report::markdown(Some(&rep), &[], &[]);
+    let md = engine_word::report::markdown(Some(&rep), &[], &[]);
     assert!(md.contains("表格里原来用参考文献样式的段落：4 个"), "{md}");
 }
 
@@ -186,10 +239,13 @@ fn own_hanging_indents_survive_character_indent_of_body() {
     let before = doc(false);
     let (after, rep) = run(&before, &Plan::default());
     // 正文改成按字符缩进（2 字符）、两端对齐
-    assert!(style_block(&after, fixture::sid::NORMAL).contains(r#"w:firstLineChars="200""#));
+    assert!(style_block(&after, samples::sid::NORMAL).contains(r#"w:firstLineChars="200""#));
     // 参考文献样式：自己的悬挂缩进写明 0 字符；规范没写对齐，保持原来的左对齐
     let bib = style_block(&after, "Bibliography");
-    assert!(bib.contains(r#"w:firstLineChars="0""#) && bib.contains(r#"w:hanging="504""#), "{bib}");
+    assert!(
+        bib.contains(r#"w:firstLineChars="0""#) && bib.contains(r#"w:hanging="504""#),
+        "{bib}"
+    );
     assert!(bib.contains(r#"<w:jc w:val="left"/>"#), "{bib}");
     assert_eq!(rep.own_indent_styles, ["Bibliography"]);
     assert_eq!(rep.bibliography_align_kept.as_deref(), Some("left"));
@@ -200,9 +256,16 @@ fn own_hanging_indents_survive_character_indent_of_body() {
     let spec = Spec::from_json(SPEC).unwrap();
     let (problems, checks) = verify::verify_all(&before, &after, &spec, &Plan::default()).unwrap();
     assert!(problems.is_empty(), "{problems:#?}");
-    assert!(checks.iter().any(|c| c.item == INDENT_ITEM && c.ok), "{checks:#?}");
-    let md = docx_engine::report::markdown(Some(&rep), &problems, &checks);
-    assert!(md.contains("自带缩进写明 0 字符缩进：样式 Bibliography；段落 1 个") && md.contains("参考文献保持原来的对齐（左对齐）"), "{md}");
+    assert!(
+        checks.iter().any(|c| c.item == INDENT_ITEM && c.ok),
+        "{checks:#?}"
+    );
+    let md = engine_word::report::markdown(Some(&rep), &problems, &checks);
+    assert!(
+        md.contains("自带缩进写明 0 字符缩进：样式 Bibliography；段落 1 个")
+            && md.contains("参考文献保持原来的对齐（左对齐）"),
+        "{md}"
+    );
 }
 
 #[test]
@@ -214,16 +277,30 @@ fn checker_catches_lost_hanging_indents() {
     let cut = |xml: String, anchor: &str| {
         let at = xml.find(anchor).unwrap();
         let end = at + xml[at..].find(r#" w:firstLineChars="0""#).unwrap();
-        format!("{}{}", &xml[..end], &xml[end + r#" w:firstLineChars="0""#.len()..])
+        format!(
+            "{}{}",
+            &xml[..end],
+            &xml[end + r#" w:firstLineChars="0""#.len()..]
+        )
     };
-    let styles = cut(broken.get_str("word/styles.xml").unwrap(), r#"w:styleId="Bibliography""#);
+    let styles = cut(
+        broken.get_str("word/styles.xml").unwrap(),
+        r#"w:styleId="Bibliography""#,
+    );
     broken.set("word/styles.xml", styles.into_bytes());
-    let document = cut(broken.get_str("word/document.xml").unwrap(), r#"<w:numId w:val="1"/>"#);
+    let document = cut(
+        broken.get_str("word/document.xml").unwrap(),
+        r#"<w:numId w:val="1"/>"#,
+    );
     broken.set("word/document.xml", document.into_bytes());
     let broken = Package::read(&broken.write().unwrap()).unwrap();
     let checks = verify::check_own_indents(&before, &broken).unwrap();
     let c = checks.iter().find(|c| c.item == INDENT_ITEM).unwrap();
     assert!(!c.ok);
     // 列表段落、参考文献段落（跟着样式又被盖掉）两个
-    assert!(c.detail.ends_with("样式「bibliography」、段落 2 个"), "{}", c.detail);
+    assert!(
+        c.detail.ends_with("样式「bibliography」、段落 2 个"),
+        "{}",
+        c.detail
+    );
 }
