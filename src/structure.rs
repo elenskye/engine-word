@@ -297,6 +297,19 @@ pub struct StructReport {
     /// 新建的样式（目录用的）
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub styles_created: Vec<String>,
+    /// 排成四线表（合计行上面加了线）的表格（第几个；v0.4 新加）
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub four_line: Vec<usize>,
+    /// 套了表注样式的段（排版前的段落编号）、以「注：」开头却不紧跟表格的、计划认成别的样式的
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub table_notes: Vec<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub table_notes_loose: Vec<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub table_notes_by_plan: Vec<usize>,
+    /// 脚注分隔线改成了什么样（长、粗）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footnote_separator: Option<String>,
     /// 目录挪了段落：排版前编号 >= from 的挪 delta 段（核对、段前分页那一步用）
     #[serde(skip)]
     pub(crate) shift: Option<crate::toc::Shift>,
@@ -1015,12 +1028,15 @@ fn header_rows(rows: &[&El], w: &str) -> usize {
     depth.min(rows.len())
 }
 
-fn three_line(tbl: &mut El, w: &str) {
+/// 排成三线表；`total` 时最后的合计行上面再加一条细线（四线表）。交回加没加合计线
+/// （合计行紧挨在表头下面时栏目线就是那条线，不另加）。
+fn three_line(tbl: &mut El, w: &str, total: bool) -> bool {
     let (tr, tc) = (q(w, "tr"), q(w, "tc"));
     let (n_rows, head) = {
         let rows: Vec<&El> = tbl.els().filter(|e| e.name == tr).collect();
         (rows.len(), header_rows(&rows, w))
     };
+    let total = total && n_rows >= 3 && n_rows - 1 > head;
     let mut borders = El::new(q(w, "tblBorders"));
     for (side, sz) in [
         ("top", Some(RULE_HEAVY)),
@@ -1046,10 +1062,16 @@ fn three_line(tbl: &mut El, w: &str) {
         if let Some(ex) = row.child_mut(&q(w, "tblPrEx")) {
             ex.remove_children(&q(w, "tblBorders"));
         }
-        let top = (i == 0).then_some(RULE_HEAVY);
+        let top = if i == 0 {
+            Some(RULE_HEAVY)
+        } else if total && i + 1 == n_rows {
+            Some(RULE_LIGHT)
+        } else {
+            None
+        };
         let bottom = if i + 1 == n_rows {
             Some(RULE_HEAVY)
-        } else if i + 1 == head {
+        } else if i + 1 == head || (total && i + 2 == n_rows) {
             Some(RULE_LIGHT)
         } else {
             None
@@ -1067,6 +1089,105 @@ fn three_line(tbl: &mut El, w: &str) {
                 .put_child(b, w, TCPR_ORDER);
         }
     }
+    total
+}
+
+/// 最后一行第一格是合计行（计划的 `total_labels`，默认合计、总计……）的表格（第几个，和 `outline` 的数法一样）。
+/// 排版器和核对器共用（按排版前的文档）。
+pub fn total_tables(pkg: &Package, plan: &Plan) -> Result<Vec<usize>> {
+    let xml = pkg.get_str("word/document.xml")?;
+    let doc = crate::verify::parse(&xml)?;
+    let is = |n: &roxmltree::Node, l: &str| {
+        n.is_element() && n.tag_name().name() == l && n.tag_name().namespace() == Some(NS_W)
+    };
+    Ok(doc
+        .descendants()
+        .filter(|n| is(n, "tbl"))
+        .enumerate()
+        .filter_map(|(i, t)| {
+            let last = t.children().rfind(|r| is(r, "tr"))?;
+            let cell = last.children().find(|c| is(c, "tc"))?;
+            let text: String = cell
+                .descendants()
+                .filter(|n| is(n, "t"))
+                .filter_map(|n| n.text())
+                .collect();
+            plan.layout.is_total(&text).then_some(i + 1)
+        })
+        .collect())
+}
+
+// ---------- 脚注分隔线 ----------
+
+/// 脚注分隔线：分隔符那条脚注里，去掉 Word 画的那条（`w:separator`），改成段落下边框：粗细照规范，
+/// 长短用右缩进定（版心宽度减线长）。只改分隔符，接续分隔符不动。
+fn footnote_separator(
+    pkg: &mut Package,
+    spec: &Spec,
+    width: i64,
+    rep: &mut StructReport,
+) -> Result<()> {
+    let Some(fs) = &spec.structure.footnote_separator else {
+        return Ok(());
+    };
+    let Ok(src) = pkg.get_str("word/footnotes.xml") else {
+        rep.notes.push("文档没有脚注，没有分隔线可改".into());
+        return Ok(());
+    };
+    let mut doc = xml::parse(&src)?;
+    let Some(w) = doc.prefix_of(NS_W) else {
+        return Ok(());
+    };
+    let (length, size) = (fs.length_twips(width), fs.size_eighths());
+    let mut done = false;
+    for f in doc
+        .root
+        .els_mut()
+        .filter(|e| e.name == q(&w, "footnote") && e.attr(&q(&w, "type")) == Some("separator"))
+    {
+        for p in f.els_mut().filter(|e| e.name == q(&w, "p")) {
+            p.children.retain(|n| {
+                !matches!(n, Node::El(r) if r.name == q(&w, "r")
+                    && r.els().any(|x| x.name == q(&w, "separator")))
+            });
+            let ppr = p.ensure_child(&q(&w, "pPr"), &w, &["pPr"]);
+            let mut bdr = El::new(q(&w, "pBdr"));
+            bdr.children.push(Node::El(
+                El::new(q(&w, "bottom"))
+                    .with_attr(&q(&w, "val"), "single")
+                    .with_attr(&q(&w, "sz"), &size.to_string())
+                    .with_attr(&q(&w, "space"), "1")
+                    .with_attr(&q(&w, "color"), "auto"),
+            ));
+            ppr.put_child(bdr, &w, P_ORDER);
+            let mut ind = El::new(q(&w, "ind"));
+            for (k, v) in [
+                ("left", "0".to_string()),
+                ("leftChars", "0".into()),
+                ("right", (width - length).max(0).to_string()),
+                ("rightChars", "0".into()),
+                ("firstLine", "0".into()),
+                ("firstLineChars", "0".into()),
+            ] {
+                ind.set_attr(&q(&w, k), &v);
+            }
+            ppr.put_child(ind, &w, P_ORDER);
+            done = true;
+        }
+    }
+    if !done {
+        rep.notes
+            .push("脚注部件里没有分隔符，没有分隔线可改".into());
+        return Ok(());
+    }
+    pkg.set("word/footnotes.xml", doc.to_xml().into_bytes());
+    rep.footnote_separator = Some(format!(
+        "长 {:.2} cm（版心宽 {:.2} cm），粗 {} 磅",
+        length as f64 / 1440.0 * 2.54,
+        width as f64 / 1440.0 * 2.54,
+        size as f64 / 8.0
+    ));
+    Ok(())
 }
 
 /// 按文档顺序走一遍段落和表格（编号与 `outline` 的一致）
@@ -1172,7 +1293,7 @@ fn clear_section_footnote_numbering(el: &mut El, w: &str) {
 
 pub fn apply(pkg: &mut Package, spec: &Spec, plan: &Plan) -> Result<Option<StructReport>> {
     let st = &spec.structure;
-    if st.is_empty() {
+    if st.is_empty() && spec.table_note.is_none() {
         return Ok(None);
     }
     // 排完格式之后的状态；分节还是原来的数法（计划里受保护的分节按它算）
@@ -1190,6 +1311,14 @@ pub fn apply(pkg: &mut Package, spec: &Spec, plan: &Plan) -> Result<Option<Struc
     if st.equation_numbers == Some(true) {
         crate::equations::apply(&mut doc, &w, pkg, plan, &o, &mut rep)?;
     }
+    if spec.table_note.is_some() {
+        crate::table_notes::apply(&mut doc, &w, pkg, plan, &o, &mut rep)?;
+    }
+    let totals = if st.four_line_tables == Some(true) {
+        total_tables(pkg, plan)?
+    } else {
+        Vec::new()
+    };
     if let Some(tb) = &st.toc
         && let Some(done) = crate::toc::apply(&mut doc, &w, pkg, tb, plan, &o, &mut rep.notes)?
     {
@@ -1231,6 +1360,7 @@ pub fn apply(pkg: &mut Package, spec: &Spec, plan: &Plan) -> Result<Option<Struc
             .child_mut(&q(&w, "body"))
             .ok_or_else(|| Error::Missing("word/document.xml 的 body".into()))?;
         let mut done_tables = Vec::new();
+        let mut done_four = Vec::new();
         let mut done_tight = 0;
         walk(body, &p, &tbl, &mut n_p, &mut n_tbl, &mut |el, is_p, n| {
             if is_p && tight.contains(&n) {
@@ -1244,17 +1374,27 @@ pub fn apply(pkg: &mut Package, spec: &Spec, plan: &Plan) -> Result<Option<Struc
                 sp.remove_attr(&q(&w, "beforeAutospacing"));
                 done_tight += 1;
             } else if !is_p && tables.contains(&n) {
-                three_line(el, &w);
+                if three_line(el, &w, totals.contains(&n)) {
+                    done_four.push(n);
+                }
                 done_tables.push(n);
             }
         });
         rep.three_line = done_tables;
+        rep.four_line = done_four;
         rep.tight_headings = done_tight;
     }
     if st.footnote_numbering.is_some() {
         clear_section_footnote_numbering(&mut doc.root, &w);
     }
+    let width = doc
+        .root
+        .child(&q(&w, "body"))
+        .and_then(|b| b.child(&q(&w, "sectPr")))
+        .map(|s| text_width(s, &w))
+        .unwrap_or_else(|| text_width(&El::new(q(&w, "sectPr")), &w));
     pkg.set("word/document.xml", doc.to_xml().into_bytes());
     edit_settings(pkg, spec, duplex, &mut rep)?;
+    footnote_separator(pkg, spec, width, &mut rep)?;
     Ok(Some(rep))
 }

@@ -45,14 +45,25 @@ fn through_word(docx: &Path, pdf: &Path, limit: u64) -> Result<(), String> {
 /// 同上，打开以后先跑 `extra`（如更新目录）
 fn through_word_with(docx: &Path, pdf: &Path, limit: u64, extra: &str) -> Result<(), String> {
     let _ = std::fs::remove_file(pdf);
+    // 有额外的步骤（更新目录）时先关掉提示：文件开着「打开时更新域」，Word 打开时会问，挡住脚本
+    let (quiet, loud) = if extra.is_empty() {
+        ("", "")
+    } else {
+        (
+            "  set display alerts to alerts none\n",
+            "  set display alerts to alerts all\n",
+        )
+    };
     let script = format!(
         r#"set out to (POSIX file "{}") as text
+with timeout of 600 seconds
 tell application "Microsoft Word"
-  open file name "{}"
+{quiet}  open file name "{}"
 {extra}
   save as active document file name out file format format PDF
   close active document saving no
-end tell"#,
+{loud}end tell
+end timeout"#,
         pdf.display(),
         docx.display()
     );
@@ -66,7 +77,15 @@ end tell"#,
     let close_all = || {
         let _ = Command::new("/usr/bin/osascript")
             .arg("-e")
-            .arg(r#"tell application "Microsoft Word" to close every document saving no"#)
+            .arg(
+                r#"tell application "Microsoft Word"
+  set display alerts to alerts none
+  repeat while (count of documents) > 0
+    close document 1 saving no
+  end repeat
+  set display alerts to alerts all
+end tell"#,
+            )
             .output();
     };
     let start = Instant::now();
@@ -165,7 +184,7 @@ fn through_slots_with(files: &[(String, Vec<u8>)], keep: &Path, extra: &str) -> 
         let docx = dir.join(format!("{slot}.docx"));
         let pdf = dir.join(format!("{slot}.pdf"));
         std::fs::write(&docx, bytes).unwrap();
-        match through_word_with(&docx, &pdf, 120, extra) {
+        match through_word_with(&docx, &pdf, 300, extra) {
             Ok(()) => {
                 let kept = keep.join(format!("{name}.pdf"));
                 std::fs::copy(&pdf, &kept).unwrap();
@@ -562,11 +581,9 @@ fn word_updates_tocs() {
             files.push((name, std::fs::read(&p).unwrap()));
         }
     }
-    let update = r#"  set display alerts to alerts none
-  repeat with i from 1 to (count of tables of contents of active document)
+    let update = r#"  repeat with i from 1 to (count of tables of contents of active document)
     update (table of contents i of active document)
-  end repeat
-  set display alerts to alerts all"#;
+  end repeat"#;
     let keep = root.join("local/runs/v0.4.0/word-check/extras");
     assert_eq!(through_slots_with(&files, &keep, update), 0);
 }

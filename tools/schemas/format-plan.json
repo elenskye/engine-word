@@ -42,7 +42,8 @@
         "duplex": { "type": "boolean", "default": false, "description": "双面印制（页眉页脚分奇偶页）" },
         "skip_tables": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "不排成三线表的表格（第几个表格，从 1 起）" },
         "toc_at": { "$ref": "#/$defs/anchor_or_null", "description": "文档里没有目录、规范要排目录时，新目录放在这一段前面（v0.4 新加），通常是正文第一段（引言）" },
-        "skip_equations": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "不排的编号公式（段落编号，v0.4 新加）" }
+        "skip_equations": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "不排的编号公式（段落编号，v0.4 新加）" },
+        "total_labels": { "type": "array", "items": { "type": "string" }, "description": "认合计行的字（最后一行第一格以它开头，不分大小写，v0.4 新加）；不写是 合计、总计、共计、总和、Total、Sum" }
       }
     }
   },

@@ -195,6 +195,8 @@ pub(crate) struct Expect {
     pub toc_before: Option<Region>,
     pub toc_after: Option<Region>,
     pub equations: Vec<Target>,
+    /// 要排的表注（排版前的段落编号）
+    pub notes: Vec<usize>,
 }
 
 impl Expect {
@@ -270,6 +272,9 @@ pub(crate) fn expect(
             ex.after.squash.insert(ex.map(t.paragraph));
         }
         ex.equations = list;
+    }
+    if spec.table_note.is_some() {
+        ex.notes = crate::table_notes::targets(before, plan, &outline::read(before)?)?.notes;
     }
     Ok(ex)
 }
@@ -712,6 +717,137 @@ fn equation_checks(after: &Package, ex: &Expect, out: &mut Vec<Check>) -> Result
     Ok(())
 }
 
+fn note_checks(after: &Package, ex: &Expect, out: &mut Vec<Check>) -> Result<()> {
+    if ex.notes.is_empty() {
+        return Ok(());
+    }
+    let xml = after.get_str(DOC)?;
+    let doc = crate::verify::parse(&xml)?;
+    let paras: Vec<Node> = doc.descendants().filter(|n| is(n, "p")).collect();
+    let (names, default) = style_names(after)?;
+    let want = crate::format::TABLE_NOTE_STYLE.1.to_lowercase();
+    let bad: Vec<String> = ex
+        .notes
+        .iter()
+        .filter(|n| {
+            paras
+                .get(ex.map(**n) - 1)
+                .is_none_or(|p| style_of(*p, &names, default.as_deref()) != want)
+        })
+        .map(|n| format!("第 {n} 段"))
+        .collect();
+    push(
+        out,
+        "表注：紧跟表格的「注：」段",
+        (!bad.is_empty()).then(|| format!("{} 没有用表注样式", bad.join("、"))),
+        format!("{} 段用了表注样式（RL Table Note）", ex.notes.len()),
+    );
+    Ok(())
+}
+
+/// 正文最后的分节（body 下的 sectPr）的版心宽度
+fn body_width(doc: &Document) -> i64 {
+    let sect = doc
+        .descendants()
+        .find(|n| is(n, "body"))
+        .and_then(|b| child(b, "sectPr"));
+    let num = |e: Option<Node>, k: &str, d: i64| {
+        e.and_then(|e| wattr(e, k))
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(d)
+    };
+    let (sz, mar) = (
+        sect.and_then(|s| child(s, "pgSz")),
+        sect.and_then(|s| child(s, "pgMar")),
+    );
+    (num(sz, "w", 11906) - num(mar, "left", 1800) - num(mar, "right", 1800) - num(mar, "gutter", 0))
+        .max(2000)
+}
+
+fn separator_checks(
+    before: &Package,
+    after: &Package,
+    spec: &Spec,
+    out: &mut Vec<Check>,
+) -> Result<()> {
+    let Some(fs) = &spec.structure.footnote_separator else {
+        return Ok(());
+    };
+    let had = before
+        .get_str("word/footnotes.xml")
+        .is_ok_and(|x| x.contains("separator"));
+    if !had {
+        return Ok(());
+    }
+    let xml = after.get_str("word/footnotes.xml")?;
+    let doc = crate::verify::parse(&xml)?;
+    let dx = after.get_str(DOC)?;
+    let width = body_width(&crate::verify::parse(&dx)?);
+    let (length, size) = (fs.length_twips(width), fs.size_eighths());
+    let sep: Vec<Node> = doc
+        .descendants()
+        .filter(|n| is(n, "footnote") && wattr(*n, "type") == Some("separator"))
+        .collect();
+    let problem = if sep.is_empty() {
+        Some("脚注部件里没有分隔符".to_string())
+    } else if sep
+        .iter()
+        .any(|f| f.descendants().any(|n| is(&n, "separator")))
+    {
+        Some("Word 自己画的分隔线还在".into())
+    } else {
+        let line = sep
+            .iter()
+            .flat_map(|f| f.children())
+            .filter(|p| is(p, "p"))
+            .find_map(|p| {
+                let ppr = child(p, "pPr")?;
+                let b = child(ppr, "pBdr").and_then(|b| child(b, "bottom"))?;
+                let ind = child(ppr, "ind");
+                Some((
+                    wattr(b, "val").unwrap_or("").to_string(),
+                    wattr(b, "sz")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .unwrap_or(0),
+                    ind.and_then(|i| wattr(i, "right"))
+                        .and_then(|v| v.parse::<i64>().ok())
+                        .unwrap_or(0),
+                    ind.and_then(|i| wattr(i, "left"))
+                        .and_then(|v| v.parse::<i64>().ok())
+                        .unwrap_or(0),
+                ))
+            });
+        match line {
+            None => Some("分隔符段落没有下边框".into()),
+            Some((val, _, _, _)) if val != "single" => Some(format!("分隔线是 {val}，应是实线")),
+            Some((_, sz, _, _)) if sz != size => Some(format!(
+                "分隔线粗 {} 磅，应是 {} 磅",
+                sz as f64 / 8.0,
+                size as f64 / 8.0
+            )),
+            Some((_, _, right, left)) if left != 0 || (width - right - length).abs() > 2 => {
+                Some(format!(
+                    "分隔线长 {:.2} cm，应是 {:.2} cm",
+                    (width - right - left) as f64 / 1440.0 * 2.54,
+                    length as f64 / 1440.0 * 2.54
+                ))
+            }
+            _ => None,
+        }
+    };
+    push(
+        out,
+        "脚注分隔线",
+        problem,
+        format!(
+            "长 {:.2} cm、粗 {} 磅",
+            length as f64 / 1440.0 * 2.54,
+            size as f64 / 8.0
+        ),
+    );
+    Ok(())
+}
+
 /// 新补几样逐项核对（结构类的；`verify_structure::check` 末尾调）
 pub(crate) fn check(
     before: &Package,
@@ -723,6 +859,8 @@ pub(crate) fn check(
     let mut out = Vec::new();
     toc_checks(before, after, spec, plan, ex, &mut out)?;
     equation_checks(after, ex, &mut out)?;
+    note_checks(after, ex, &mut out)?;
+    separator_checks(before, after, spec, &mut out)?;
     Ok(out)
 }
 
@@ -737,6 +875,13 @@ pub(crate) fn style_checks(after: &Package, spec: &Spec) -> Result<Vec<Check>> {
                 &h.style,
             ));
         }
+    }
+    if let Some(ts) = &spec.table_note {
+        list.push((
+            "表注".to_string(),
+            crate::format::TABLE_NOTE_STYLE.1.to_string(),
+            ts,
+        ));
     }
     if list.is_empty() {
         return Ok(Vec::new());

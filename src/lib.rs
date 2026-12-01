@@ -39,6 +39,7 @@ pub mod samples;
 pub mod spec;
 pub mod structure;
 pub mod style;
+pub mod table_notes;
 pub mod toc;
 pub mod tools;
 pub mod verify;

@@ -662,6 +662,16 @@ fn real_extras() {
                 )
             });
         let eq = st.map_or(0, |s| s.equations.len());
+        let more = st.map_or(String::new(), |s| {
+            format!(
+                "，三线表 {} 个（四线表 {:?}），表注 {:?}（不紧跟 {:?}），分隔线 {}",
+                s.three_line.len(),
+                s.four_line,
+                s.table_notes,
+                s.table_notes_loose,
+                s.footnote_separator.as_deref().unwrap_or("没改")
+            )
+        });
         let notes: Vec<&String> = st.map(|s| s.notes.iter().collect()).unwrap_or_default();
         let bad: Vec<String> = done
             .checks
@@ -674,7 +684,7 @@ fn real_extras() {
         }
         if done.problems.is_empty() && bad.is_empty() {
             println!(
-                "✓ {name}：{toc}，编号公式 {eq} 段{}",
+                "✓ {name}：{toc}，编号公式 {eq} 段{more}{}",
                 if notes.is_empty() {
                     String::new()
                 } else {
@@ -683,7 +693,7 @@ fn real_extras() {
             );
         } else {
             println!(
-                "✗ {name}：{toc}，编号公式 {eq} 段；保真 {:?}；不符合 {bad:?}；提示 {notes:?}",
+                "✗ {name}：{toc}，编号公式 {eq} 段{more}；保真 {:?}；不符合 {bad:?}；提示 {notes:?}",
                 done.problems
                     .iter()
                     .map(|p| format!("{} {} {}", p.part, p.kind, p.detail))

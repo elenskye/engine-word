@@ -484,7 +484,8 @@ fn footer_problem(after: &Package, part: &str, align: &str) -> Option<String> {
     (jc != align).then(|| format!("页码对齐是 {jc}，应为 {align}"))
 }
 
-fn check_table(tbl: Node) -> Option<String> {
+/// 三线表（`total` 时是四线表：合计行上面多一条细线；合计行紧挨表头时栏目线就是那条线）
+fn check_table(tbl: Node, total: bool) -> Option<String> {
     let side = |parent: Option<Node>, name: &str| -> (bool, u32) {
         let b = parent.and_then(|p| child(p, name));
         let val = b.and_then(|b| wattr(b, "val")).unwrap_or("");
@@ -516,6 +517,7 @@ fn check_table(tbl: Node) -> Option<String> {
     let rows: Vec<Node> = tbl.children().filter(|c| is(c, "tr")).collect();
     // 栏目线：最后一行以外，底边是细线的那一行（只能有一行，且在上半部分）
     let mut light_rows = Vec::new();
+    let mut total_tops = 0;
     for (i, row) in rows.iter().enumerate() {
         if child(*row, "tblPrEx")
             .and_then(|e| child(e, "tblBorders"))
@@ -530,8 +532,12 @@ fn check_table(tbl: Node) -> Option<String> {
                 return Some(format!("第 {} 行有单元格没有写明边框", i + 1));
             }
             let (top_on, top_sz) = side(b, "top");
-            if (i == 0) != top_on || (i == 0 && top_sz != RULE_HEAVY) {
+            let total_top = total && i > 0 && i + 1 == rows.len() && top_on && top_sz == RULE_LIGHT;
+            if !total_top && ((i == 0) != top_on || (i == 0 && top_sz != RULE_HEAVY)) {
                 return Some(format!("第 {} 行单元格的上边线不对", i + 1));
+            }
+            if total_top {
+                total_tops += 1;
             }
             if side(b, "left").0 || side(b, "right").0 {
                 return Some(format!("第 {} 行有竖线", i + 1));
@@ -558,6 +564,21 @@ fn check_table(tbl: Node) -> Option<String> {
             _ => {}
         }
     }
+    if total {
+        let n = rows.len();
+        let above = n >= 2 && light_rows.contains(&(n - 2));
+        let cells_in_total = rows
+            .last()
+            .map_or(0, |r| r.children().filter(|c| is(c, "tc")).count());
+        return match light_rows.len() {
+            _ if !above => Some("合计行上面没有线".into()),
+            1 if total_tops == 0 => None,
+            2 if light_rows[0] < n - 2 && total_tops == cells_in_total => None,
+            2 => Some("合计行上面的线没画全".into()),
+            0 => Some("没有栏目线（表头下面的细线）".into()),
+            k => Some(format!("表内有 {k} 条横线，四线表只该有栏目线和合计线")),
+        };
+    }
     match light_rows.len() {
         1 => None,
         0 => Some("没有栏目线（表头下面的细线）".into()),
@@ -569,7 +590,7 @@ fn check_table(tbl: Node) -> Option<String> {
 pub fn check(before: &Package, after: &Package, spec: &Spec, plan: &Plan) -> Result<Vec<Check>> {
     let st = &spec.structure;
     let mut out = Vec::new();
-    if st.is_empty() {
+    if st.is_empty() && spec.table_note.is_none() {
         return Ok(out);
     }
     // 目录插进、删掉了段落：分区按挪过的编号对
@@ -830,17 +851,31 @@ pub fn check(before: &Package, after: &Package, spec: &Spec, plan: &Plan) -> Res
 
     if st.three_line_tables == Some(true) {
         let (targets, _) = structure::three_line_targets(&outline::read(before)?, plan);
+        let totals = if st.four_line_tables == Some(true) {
+            structure::total_tables(before, plan)?
+        } else {
+            Vec::new()
+        };
         let tables: Vec<Node> = body.descendants().filter(|n| is(n, "tbl")).collect();
         for n in targets {
+            let total = totals.contains(&n);
             let problem = match tables.get(n - 1) {
-                Some(t) => check_table(*t),
+                Some(t) => check_table(*t, total),
                 None => Some("排版后找不到这个表格".to_string()),
             };
-            push(
-                &format!("第 {n} 个表格：三线表"),
-                problem,
-                "顶线、栏目线、底线，没有竖线",
-            );
+            if total {
+                push(
+                    &format!("第 {n} 个表格：四线表"),
+                    problem,
+                    "顶线、栏目线、合计线、底线，没有竖线",
+                );
+            } else {
+                push(
+                    &format!("第 {n} 个表格：三线表"),
+                    problem,
+                    "顶线、栏目线、底线，没有竖线",
+                );
+            }
         }
     }
 

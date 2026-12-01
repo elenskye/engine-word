@@ -227,6 +227,7 @@ Look   = fonts、colors、size_pt、line、title_align、page（纸张、横向�
 - 参考文献表的字体：Zotero 刷新参考文献表时整段套「Bibliography」样式，样式没设字体就变成主题字体（Aptos）。docx-engine 排版时已经设好（规范有参考文献一项时照它，没有时正文样式和文档默认字体也写明了），搬过来就有，v0.4 在 Word 里点 Refresh 核对。
 - **v0.4 另补 Pith 做不了的五样**（站主 2026-12-01 定，`decisions/0009`）：目录（生成、更新，各级字体；页码交给 Word 更新域）、公式编号靠右（两个制表位，字和公式不动）、四线表（合计行上面加一条线）、表注（紧跟表格的「注：」段照规范的样子，不挪位置）、脚注分隔线（只改分隔符）。规范、计划只加可选字段；**规范没写这五样时，排出的文件和 docx-engine 逐字节一样**；每样都有独立核对。
   - 目录、公式编号（Phase 5，`decisions/0011`）：`src/toc.rs`、`src/equations.rs`，在 `structure::apply` 里排（先公式，再目录，目录插删了段落以后分区按挪过的编号做）；核对在 `src/verify_extras.rs`（保真时目录那几段不比、新加的 `_Toc` 书签不算、编号公式段不看空白；生效逐项）。
+  - 四线表、表注、脚注分隔线（Phase 6，同上）：四线表在 `structure::three_line`，表注在 `src/table_notes.rs`（样式 RL Table Note 在 `format` 里建），分隔线在 `structure::footnote_separator`（去掉 Word 的线、改成段落下边框）；核对在 `verify_structure::check_table` 和 `verify_extras`。
 
 ## 7. 从两家搬什么、怎么核对旧行为
 

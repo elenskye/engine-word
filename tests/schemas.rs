@@ -198,7 +198,7 @@ fn full_spec() -> Value {
         "body": full_text_style(json!({ "line_spacing": null, "line_spacing_exact_pt": 20 })),
         "headings": [ full_text_style(json!({ "level": 1 })) ],
         "caption": ts(), "table_text": ts(), "figure": ts(), "footnote": ts(), "bibliography": ts(),
-        "header_footer": ts(), "toc": [ full_text_style(json!({ "level": 1 })) ],
+        "header_footer": ts(), "toc": [ full_text_style(json!({ "level": 1 })) ], "table_note": ts(),
         "code": full_text_style(json!({ "style_names": ["代码"] })),
         "direct_formatting": { "strip_fonts": true, "strip_sizes": true, "strip_colors": false, "strip_paragraph_spacing": true, "keep_fonts": ["黑体"] },
         "update_fields_on_open": true,
@@ -208,7 +208,8 @@ fn full_spec() -> Value {
             "body_on_odd_page": true, "three_line_tables": true,
             "footnote_numbering": { "format": "circled", "restart": "each_page" },
             "tight_headings": [2], "duplex_from_pages": 30,
-            "toc": { "depth": 3, "title": "目  录" }, "equation_numbers": true
+            "toc": { "depth": 3, "title": "目  录" }, "equation_numbers": true,
+            "four_line_tables": true, "footnote_separator": { "length_cm": 4, "length_ratio": null, "width_pt": 0.75 }
         }
     })
 }
@@ -224,7 +225,8 @@ fn full_plan() -> Value {
             "body_start": { "paragraph": 8, "text": "1 引言" },
             "back_start": { "paragraph": 30, "text": "致谢" },
             "duplex": true, "skip_tables": [2],
-            "toc_at": { "paragraph": 8, "text": "1 引言" }, "skip_equations": [12]
+            "toc_at": { "paragraph": 8, "text": "1 引言" }, "skip_equations": [12],
+            "total_labels": ["合计"]
         }
     })
 }
@@ -296,9 +298,11 @@ fn schema_and_code_have_the_same_fields() {
                     .any(|(i, m)| !text[i + m.len()..].starts_with("null"))
             }
         };
+        // 脚注分隔线的两种线长也只能写一个：满的那份写 length_cm
         missing.retain(|m| {
             let key = m.rsplit_once('.').unwrap().1;
             !(matches!(key, "line_spacing" | "line_spacing_exact_pt") && written(key))
+                && !(key == "length_ratio" && written("length_cm"))
         });
         assert_eq!(missing, Vec::<String>::new(), "Schema 里有、满的那份没写到");
     }

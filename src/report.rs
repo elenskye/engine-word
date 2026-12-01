@@ -191,6 +191,33 @@ pub fn markdown(rep: Option<&Report>, problems: &[Problem], checks: &[Check]) ->
                     list(&st.equations)
                 ));
             }
+            if !st.four_line.is_empty() {
+                s.push_str(&format!(
+                    "- 四线表：第 {} 个表格的合计行上面加了一条 0.75 磅的线\n",
+                    list(&st.four_line)
+                ));
+            }
+            if !st.table_notes.is_empty() {
+                s.push_str(&format!(
+                    "- 表注：第 {} 段（紧跟表格的「注：」）用表注样式 RL Table Note\n",
+                    list(&st.table_notes)
+                ));
+            }
+            if !st.table_notes_loose.is_empty() {
+                s.push_str(&format!(
+                    "- 以「注：」开头、不紧跟表格的段没有排：第 {} 段（图注、正文说明这类；是表注的话挪到表格后面再排）\n",
+                    list(&st.table_notes_loose)
+                ));
+            }
+            if !st.table_notes_by_plan.is_empty() {
+                s.push_str(&format!(
+                    "- 紧跟表格的「注：」段，计划按文字认成了别的样式，照计划没排表注：第 {} 段\n",
+                    list(&st.table_notes_by_plan)
+                ));
+            }
+            if let Some(f) = &st.footnote_separator {
+                s.push_str(&format!("- 脚注分隔线：{f}（接续分隔线没动）\n"));
+            }
             if !st.equations_skipped.is_empty() {
                 s.push_str(&format!(
                     "- 计划里说不排的编号公式：第 {} 段\n",

@@ -431,3 +431,194 @@ fn specs_without_the_new_items_read_and_write_as_before() {
         Spec::from_json(r#"{ "name": "x", "structure": { "toc": { "depth": 10 } } }"#).is_err()
     );
 }
+
+// ---------- Phase 6：四线表、表注、脚注分隔线 ----------
+
+const SPEC6: &str = r#"{
+  "name": "四线表、表注、脚注分隔线",
+  "page": { "paper": "A4", "margins_cm": { "top": 3.0, "bottom": 2.5, "left": 2.5, "right": 2.5 }, "gutter_cm": 1.0 },
+  "table_note": { "font_east_asia": "宋体", "size_pt": 9, "align": "left", "first_line_indent_chars": 0 },
+  "structure": {
+    "three_line_tables": true,
+    "four_line_tables": true,
+    "footnote_separator": { "length_ratio": 0.25, "width_pt": 0.75 }
+  }
+}"#;
+
+fn run6(doc: Package, plan: &Plan) -> (Package, Package, format::Report, Spec) {
+    let spec = Spec::from_json(SPEC6).unwrap();
+    let before = read(doc);
+    let (after, rep) = run(&before, &spec, plan);
+    (before, after, rep, spec)
+}
+
+#[test]
+fn four_line_tables_notes_and_separator() {
+    let (before, after, rep, spec) = run6(samples::build_extras(), &Plan::default());
+    assert_clean(&before, &after, &spec, &Plan::default());
+    let o = outline::read(&before).unwrap();
+    let st = rep.structure.unwrap();
+    assert_eq!(st.three_line, vec![1, 2]);
+    assert_eq!(st.four_line, vec![1]);
+    assert_eq!(st.table_notes, vec![para_of(&o, "注：数据为虚构。")]);
+    assert_eq!(
+        st.table_notes_loose,
+        vec![para_of(&o, "注：这一条不紧跟表格。")]
+    );
+    assert!(st.footnote_separator.is_some());
+    let (_, checks) = verify::verify_all(&before, &after, &spec, &Plan::default()).unwrap();
+    let items: Vec<&str> = checks.iter().map(|c| c.item.as_str()).collect();
+    for want in [
+        "第 1 个表格：四线表",
+        "第 2 个表格：三线表",
+        "表注：紧跟表格的「注：」段",
+        "表注：中文字体",
+        "脚注分隔线",
+    ] {
+        assert!(
+            items.iter().any(|i| i.starts_with(want)),
+            "少了「{want}」：{items:?}"
+        );
+    }
+    // 合计行上面一条 0.75 磅的线：倒数第二行的下边、合计行的上边
+    let doc = after.get_str("word/document.xml").unwrap();
+    let t1 = &doc[doc.find("<w:tbl>").unwrap()..doc.find("</w:tbl>").unwrap()];
+    let rows: Vec<&str> = t1.split("<w:tr>").skip(1).collect();
+    assert_eq!(rows.len(), 4);
+    assert!(rows[2].contains(r#"<w:bottom w:val="single" w:sz="6" w:space="0" w:color="auto"/>"#));
+    assert!(rows[3].contains(r#"<w:top w:val="single" w:sz="6" w:space="0" w:color="auto"/>"#));
+    // 脚注分隔线：版心 8505 的四分之一，右缩进 8505 − 2126
+    let f = after.get_str("word/footnotes.xml").unwrap();
+    let sep = &f[f.find(r#"w:type="separator""#).unwrap()..];
+    let sep = &sep[..sep.find("</w:footnote>").unwrap()];
+    assert!(!sep.contains("<w:separator/>"));
+    assert!(sep.contains(r#"<w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto"/>"#));
+    assert!(sep.contains(r#"w:right="6379""#), "{sep}");
+    // 接续分隔线不动
+    assert!(f.contains("<w:continuationSeparator/>"));
+}
+
+#[test]
+fn notes_after_blank_paragraphs_still_count() {
+    // 站主定：表格和「注：」之间只隔着空段也算紧跟，空段留着
+    let mut pkg = samples::build_extras();
+    let doc = pkg.get_str("word/document.xml").unwrap();
+    let doc = doc.replacen(
+        "</w:tbl><w:p>",
+        "</w:tbl><w:p/><w:p><w:pPr><w:jc w:val=\"left\"/></w:pPr></w:p><w:p>",
+        1,
+    );
+    pkg.set("word/document.xml", doc.into_bytes());
+    let (before, after, rep, spec) = run6(pkg, &Plan::default());
+    assert_clean(&before, &after, &spec, &Plan::default());
+    let o = outline::read(&before).unwrap();
+    let st = rep.structure.unwrap();
+    assert_eq!(st.table_notes, vec![para_of(&o, "注：数据为虚构。")]);
+    // 两个空段还在
+    let t = texts(&after);
+    let at = t.iter().position(|(_, x)| x == "注：数据为虚构。").unwrap();
+    assert_eq!((t[at - 1].1.as_str(), t[at - 2].1.as_str()), ("", ""));
+    assert_eq!(t[at].0, "RL Table Note");
+}
+
+#[test]
+fn plan_can_change_total_labels_and_rules_win() {
+    // 计划改了认合计行的字：「合计」不算了
+    let plan = Plan::from_json(r#"{ "layout": { "total_labels": ["总计"] } }"#).unwrap();
+    let (before, after, rep, spec) = run6(samples::build_extras(), &plan);
+    assert_clean(&before, &after, &spec, &plan);
+    assert!(rep.structure.unwrap().four_line.is_empty());
+    // 计划按文字把「注：」认成正文：听计划的，不排表注
+    let plan = Plan::from_json(
+        r#"{ "paragraph_rules": [ { "pattern": "^注[：:]", "style": "normal" } ] }"#,
+    )
+    .unwrap();
+    let (before, after, rep, spec) = run6(samples::build_extras(), &plan);
+    assert_clean(&before, &after, &spec, &plan);
+    let st = rep.structure.unwrap();
+    assert!(st.table_notes.is_empty());
+    assert_eq!(st.table_notes_by_plan.len(), 1);
+}
+
+#[test]
+fn bad_phase6_specs_are_refused() {
+    for (bad, why) in [
+        (
+            r#"{ "name": "x", "structure": { "four_line_tables": true } }"#,
+            "四线表要和三线表一起",
+        ),
+        (
+            r#"{ "name": "x", "structure": { "footnote_separator": { "length_cm": 4, "length_ratio": 0.3 } } }"#,
+            "长度只写一个",
+        ),
+        (
+            r#"{ "name": "x", "structure": { "footnote_separator": { "length_ratio": 1.5 } } }"#,
+            "比例在 0–1",
+        ),
+        (
+            r#"{ "name": "x", "structure": { "footnote_separator": { "width_pt": 0 } } }"#,
+            "粗细",
+        ),
+    ] {
+        assert!(Spec::from_json(bad).is_err(), "{why}");
+    }
+}
+
+#[test]
+fn verifier_catches_broken_phase6_items() {
+    let (before, after, _, spec) = run6(samples::build_extras(), &Plan::default());
+    let plan = Plan::default();
+    let doc = after.get_str("word/document.xml").unwrap();
+    // 合计行上面的线没了
+    let t_end = doc.find("</w:tbl>").unwrap();
+    let last_row = doc[..t_end].rfind("<w:tr>").unwrap();
+    let mut d = doc.clone();
+    let row = d[last_row..t_end].replace(
+        r#"<w:top w:val="single" w:sz="6" w:space="0" w:color="auto"/>"#,
+        r#"<w:top w:val="nil"/>"#,
+    );
+    d.replace_range(last_row..t_end, &row);
+    let mut pkg = after.clone();
+    pkg.set("word/document.xml", d.into_bytes());
+    assert_eq!(
+        failed(&before, &read(pkg), &spec, &plan).1,
+        ["第 1 个表格：四线表"]
+    );
+    // 表注的样式改回正文
+    let at = doc.find("注：数据为虚构。").unwrap();
+    let style = doc[..at]
+        .rfind(r#"<w:pStyle w:val="RLTableNote"/>"#)
+        .unwrap();
+    let mut d = doc.clone();
+    d.replace_range(style..style + 31, "");
+    let mut pkg = after.clone();
+    pkg.set("word/document.xml", d.into_bytes());
+    assert_eq!(
+        failed(&before, &read(pkg), &spec, &plan).1,
+        ["表注：紧跟表格的「注：」段"]
+    );
+    // 分隔线：粗细不对、Word 的线还在
+    let f = after.get_str("word/footnotes.xml").unwrap();
+    for (from, to) in [
+        (
+            r#"<w:bottom w:val="single" w:sz="6" w:space="1""#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1""#,
+        ),
+        (r#"w:right="6379""#, r#"w:right="0""#),
+    ] {
+        let mut pkg = after.clone();
+        pkg.set("word/footnotes.xml", f.replacen(from, to, 1).into_bytes());
+        assert_eq!(
+            failed(&before, &read(pkg), &spec, &plan).1,
+            ["脚注分隔线"],
+            "{to}"
+        );
+    }
+    let sep_p = f.find(r#"w:type="separator""#).unwrap();
+    let close = sep_p + f[sep_p..].find("</w:p>").unwrap();
+    let mut g = f.clone();
+    g.insert_str(close, "<w:r><w:separator/></w:r>");
+    let mut pkg = after.clone();
+    pkg.set("word/footnotes.xml", g.into_bytes());
+    assert_eq!(failed(&before, &read(pkg), &spec, &plan).1, ["脚注分隔线"]);
+}

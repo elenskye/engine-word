@@ -55,6 +55,41 @@ pub struct Layout {
     /// 不排的编号公式（段落编号；v0.4 新加）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skip_equations: Vec<usize>,
+    /// 认合计行的字（最后一行第一格以它开头，不分大小写；v0.4 新加）。不写用 `TOTAL_LABELS`
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub total_labels: Vec<String>,
+}
+
+/// 默认认作合计行的字
+pub const TOTAL_LABELS: &[&str] = &["合计", "总计", "共计", "总和", "Total", "Sum"];
+
+impl Layout {
+    /// 第一格是这些字开头的最后一行是合计行
+    pub fn total_labels(&self) -> Vec<String> {
+        if self.total_labels.is_empty() {
+            TOTAL_LABELS.iter().map(|s| s.to_lowercase()).collect()
+        } else {
+            self.total_labels
+                .iter()
+                .map(|s| s.split_whitespace().collect::<String>().to_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        }
+    }
+
+    /// 这一格的字是不是合计行的开头
+    pub fn is_total(&self, cell: &str) -> bool {
+        let t: String = cell
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '\u{3000}')
+            .collect::<String>()
+            .to_lowercase();
+        !t.is_empty()
+            && self
+                .total_labels()
+                .iter()
+                .any(|l| t.starts_with(l.as_str()))
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

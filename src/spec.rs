@@ -309,6 +309,45 @@ pub struct Structure {
     /// 单独一行的公式后面带「（3.5）」这类编号的段：公式居中、编号靠右（v0.4 新加）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equation_numbers: Option<bool>,
+    /// 三线表里最后一行是合计行的，合计行上面加一条线（四线表；要和 `three_line_tables` 一起开；v0.4 新加）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub four_line_tables: Option<bool>,
+    /// 脚注和正文之间的分隔线（只改脚注部件里的分隔符；v0.4 新加）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footnote_separator: Option<FootnoteSeparator>,
+}
+
+/// 脚注分隔线：长短（厘米或版心宽度的几分之几，二选一；都不写是 Word 默认的 5.08 cm）、粗细（磅，不写 0.5）
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FootnoteSeparator {
+    pub length_cm: Option<f64>,
+    /// 版心宽度的几分之几（0–1），如 0.25 是四分之一
+    pub length_ratio: Option<f64>,
+    pub width_pt: Option<f64>,
+}
+
+/// Word 默认的脚注分隔线：2 英寸、0.5 磅
+pub const SEPARATOR_DEFAULT_TWIPS: i64 = 2880;
+pub const SEPARATOR_DEFAULT_PT: f64 = 0.5;
+
+impl FootnoteSeparator {
+    /// 线长（twips），按版心宽度算
+    pub fn length_twips(&self, text_width: i64) -> i64 {
+        match (self.length_cm, self.length_ratio) {
+            (Some(cm), _) => cm_to_twips(cm),
+            (None, Some(r)) => (text_width as f64 * r).round() as i64,
+            _ => SEPARATOR_DEFAULT_TWIPS,
+        }
+        .clamp(1, text_width.max(1))
+    }
+
+    /// 线宽（八分之一磅，w:sz）
+    pub fn size_eighths(&self) -> u32 {
+        (self.width_pt.unwrap_or(SEPARATOR_DEFAULT_PT) * 8.0)
+            .round()
+            .clamp(2.0, 96.0) as u32
+    }
 }
 
 /// 目录怎么排（`structure.toc`）。页码交给 Word 更新域时填，引擎不猜。
@@ -365,6 +404,9 @@ pub struct Spec {
     /// 目录各级（toc 1–9）：旧的写法一个样子管 toc 1–3；v0.4 起能分级写
     pub toc: Option<TocStyle>,
     pub code: Option<CodeStyle>,
+    /// 表注：紧跟表格（只隔着空段也算）、以「注：」「Note:」开头的段（新建样式 RL Table Note；v0.4 新加）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_note: Option<TextStyle>,
     #[serde(default)]
     pub direct_formatting: DirectFormatting,
     /// 打开时让 Word 更新目录、页码引用等域
@@ -440,6 +482,29 @@ impl Spec {
         {
             return Err(Error::BadSpec(format!("目录收的标题级数 {d} 超出 1–9")));
         }
+        if st.four_line_tables == Some(true) && st.three_line_tables != Some(true) {
+            return Err(Error::BadSpec(
+                "四线表（four_line_tables）要和三线表（three_line_tables）一起开".into(),
+            ));
+        }
+        if let Some(f) = &st.footnote_separator {
+            if f.length_cm.is_some() && f.length_ratio.is_some() {
+                return Err(Error::BadSpec(
+                    "脚注分隔线的 length_cm 和 length_ratio 只能写一个".into(),
+                ));
+            }
+            if f.length_cm.is_some_and(|x| !(x > 0.0 && x <= 50.0)) {
+                return Err(Error::BadSpec("脚注分隔线的长度要大于 0 cm".into()));
+            }
+            if f.length_ratio.is_some_and(|x| !(x > 0.0 && x <= 1.0)) {
+                return Err(Error::BadSpec(
+                    "脚注分隔线的 length_ratio 是版心宽度的几分之几，要在 0–1 之间".into(),
+                ));
+            }
+            if f.width_pt.is_some_and(|x| !(x > 0.0 && x <= 6.0)) {
+                return Err(Error::BadSpec("脚注分隔线的粗细要在 0–6 磅之间".into()));
+            }
+        }
         if st.tight_headings.iter().any(|l| !(2..=9).contains(l)) {
             return Err(Error::BadSpec(
                 "「紧跟上一级标题时不空」只对 2–9 级标题有意义".into(),
@@ -485,6 +550,7 @@ impl Spec {
                     &self.footnote,
                     &self.bibliography,
                     &self.header_footer,
+                    &self.table_note,
                 ]
                 .into_iter()
                 .flatten(),

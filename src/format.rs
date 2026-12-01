@@ -152,6 +152,8 @@ const DEFAULTS_ORDER: &[&str] = &["rPrDefault", "pPrDefault"];
 
 pub const TABLE_TEXT_STYLE: (&str, &str) = ("RLTableText", "RL Table Text");
 pub const FIGURE_STYLE: (&str, &str) = ("RLFigure", "RL Figure");
+/// 表注（v0.4 新加；规范写了 `table_note` 才建）
+pub const TABLE_NOTE_STYLE: (&str, &str) = ("RLTableNote", "RL Table Note");
 
 #[derive(Debug, Default, Serialize)]
 pub struct Report {
@@ -523,6 +525,20 @@ fn format_styles<'a>(
         create_style(&mut doc.root, &w, FIGURE_STYLE.0, FIGURE_STYLE.1, &normal);
         rep.styles_created.push(FIGURE_STYLE.1.into());
     }
+    if spec.table_note.is_some()
+        && book
+            .id_by_name(&TABLE_NOTE_STYLE.1.to_lowercase())
+            .is_none()
+    {
+        create_style(
+            &mut doc.root,
+            &w,
+            TABLE_NOTE_STYLE.0,
+            TABLE_NOTE_STYLE.1,
+            &normal,
+        );
+        rep.styles_created.push(TABLE_NOTE_STYLE.1.into());
+    }
     book = Book::read(&doc, &w, spec);
 
     // (样式名, 规范, 报告名)
@@ -580,6 +596,7 @@ fn format_styles<'a>(
     .chain([
         group(&["rl table text"], spec.table_text.as_ref(), "表格文字"),
         group(&["rl figure"], spec.figure.as_ref(), "图片与公式段落"),
+        group(&["rl table note"], spec.table_note.as_ref(), "表注"),
     ]);
     for (names, ts, label) in groups {
         if let Some(ts) = ts {
