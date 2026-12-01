@@ -2,9 +2,7 @@
 
 Peck、Pith、Pomelo 共用的 Word 引擎（Rust 库 + 给 Agent 的工具包 + 命令行）。App 把 .docx 交进来，拿回带编号的正文、找到的位置、生成或改好的新文件；Word 处理只维护这一份，界面、文件权限、业务数据各 App 自己管。
 
-> **v0.2.0「底子与读」**已发：包和 XML 的底子（读进来不改直接写回，每个部件逐字节一样）、`Document::open`（不是 docx、损坏、加了密码分开报）、`sniff`、按段落编号「读」（带格式标记；脚注、页眉页脚、批注分开列）、`find`、结构摘要和独立核对（从 Pith 搬，和它逐字段一样）、.doc / .rtf / .odt / Pages 只读文字（macOS）；工具包 `word_read`、`word_outline`、`word_find` 和命令行 `engine-word`。
->
-> **v0.3.0「生成与润色」**做到 Phase 5（还没发）：中性文档和 Markdown → .docx（`create`、`neutral::from_markdown`、工具 `word_create`）；润色写回（`edit::apply`、工具 `word_edit`：只改不同的字，正文、表格格子、脚注尾注、页眉页脚，带引文的段改引文以外的字）；读和找的每段带稳定编号 `key`。进度见 `ROADMAP.md`，交接见 `HANDOFF.md`。
+> **v0.3.0「生成与润色」**已发：在 v0.2.0「底子与读」（按段落编号读、`find`、结构摘要、独立核对、旧格式只读文字）上，加了中性文档和 Markdown → .docx（`create`、`neutral::from_markdown`、工具 `word_create`）和润色写回（`edit::apply`、工具 `word_edit`：只改不同的字；正文、表格格子、脚注尾注、页眉页脚；带引文的段改引文以外的字）；每段带稳定编号 `key`。接口的变化见 `CHANGELOG.md`，下一版见 `ROADMAP.md`。
 
 ## 要做到的
 
@@ -24,7 +22,7 @@ Word 插件和引文留在 Pith。设计见 `docs/design.md`。
 
 ```toml
 [dependencies]
-engine-word = { git = "https://github.com/elenskye/engine-word", tag = "v0.2.0" }
+engine-word = { git = "https://github.com/elenskye/engine-word", tag = "v0.3.0" }
 ```
 
 ## 开发

@@ -1251,13 +1251,13 @@ fn retext(a: &Analyzed, new: &[(char, Flags)]) -> Retext {
                 Op::Del(k) => match (a.slots[k], a.guard[k]) {
                     (_, Some(g)) => Some(guard_why(a, g)),
                     (Slot::Fixed { .. }, None) => {
-                        Some("碰到了制表符或换行（它们不在字里，没法保留格式）".to_string())
+                        Some("碰到了制表符或换行（它们不在字里，没法保留格式；原样留着，旁边的字照常改）".to_string())
                     }
                     _ => None,
                 },
                 Op::Ins(at, c) => {
                     if c == '\t' || c == '\n' {
-                        Some("加了制表符或换行（没法保留格式）".to_string())
+                        Some("加了制表符或换行（没法保留格式；要分段就在 text 里空一行）".to_string())
                     } else {
                         match (
                             at.checked_sub(1).and_then(|k| a.guard[k]),

@@ -10,7 +10,9 @@ use engine_word::edit::{self, Edit, Edited, In};
 use engine_word::package::Package;
 use engine_word::read::{HeaderKind, Parts, ReadOptions, View};
 use engine_word::samples;
-use regex::Regex;
+
+mod fields;
+use fields::fields_and_controls;
 
 fn polish() -> Vec<u8> {
     samples::build_polish().write().unwrap()
@@ -35,18 +37,13 @@ fn part(bytes: &[u8], name: &str) -> String {
     Package::read(bytes).unwrap().get_str(name).unwrap()
 }
 
-/// 部件里每个复杂域（begin 的 run 到 end 的 run）和每个内容控件的原文
-fn fields_and_controls(xml: &str) -> Vec<String> {
-    let field = Regex::new(
-        r#"(?s)<w:r><w:fldChar w:fldCharType="begin"/></w:r>.*?<w:fldChar w:fldCharType="end"/></w:r>"#,
-    )
-    .unwrap();
-    let sdt = Regex::new(r"(?s)<w:sdt>.*?</w:sdt>").unwrap();
-    field
-        .find_iter(xml)
-        .chain(sdt.find_iter(xml))
-        .map(|m| m.as_str().to_string())
-        .collect()
+#[test]
+fn field_extractor_sees_fields_with_run_formatting() {
+    let xml = r#"<w:p><w:r w:rsidRPr="1"><w:rPr><w:b/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> ADDIN ZOTERO_ITEM {} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>[1]</w:t></w:r><w:r w:rsidR="2"><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>后文</w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>3</w:t></w:r></w:fldSimple><w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>（张三，2020）</w:t></w:r></w:sdtContent></w:sdt></w:p>"#;
+    let found = fields_and_controls(xml);
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found[0].starts_with(r#"<w:r w:rsidRPr="1">"#) && found[0].ends_with("</w:r>"));
+    assert!(!found[0].contains("后文"));
 }
 
 fn note(place: In, note: usize, para: usize, starts: &str, text: &str) -> Edit {
@@ -417,7 +414,14 @@ fn zotero_check_copy() {
     assert!(!out.changed.is_empty());
     let before = part(&bytes, "word/document.xml");
     let after = part(&out.bytes, "word/document.xml");
-    assert_eq!(fields_and_controls(&after), fields_and_controls(&before));
+    let old = fields_and_controls(&before);
+    let zotero = old.iter().filter(|f| f.contains("ADDIN ZOTERO_")).count();
+    println!(
+        "域和控件 {} 个，其中 Zotero 的 {zotero} 个，原文逐字节比",
+        old.len()
+    );
+    assert!(zotero >= 64, "{zotero}");
+    assert_eq!(fields_and_controls(&after), old);
     let out_dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("local/runs/v0.3.0/zotero-check");
     std::fs::create_dir_all(&out_dir).unwrap();

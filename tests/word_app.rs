@@ -264,3 +264,145 @@ fn word_opens_edited_files() {
     let keep = Path::new(env!("CARGO_MANIFEST_DIR")).join("local/runs/v0.3.0/word-check");
     assert_eq!(through_slots(&files, &keep), 0);
 }
+
+/// 「读」读出来的正文（模型看到的写法）拼成 Markdown：段与段之间空一行，表格写成 GFM 表格（第一行作表头，
+/// 一格里几段用 `<br>` 连），兼容副本、脚注页眉不要
+fn markdown_of(r: &engine_word::Reading) -> String {
+    use engine_word::read::Container;
+    let mut md = String::new();
+    let mut table: Option<(usize, Vec<Vec<String>>)> = None;
+    let flush = |md: &mut String, t: &mut Option<(usize, Vec<Vec<String>>)>| {
+        if let Some((_, rows)) = t.take() {
+            let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+            for (i, row) in rows.iter().enumerate() {
+                let cells: Vec<String> = (0..cols)
+                    .map(|c| row.get(c).cloned().unwrap_or_default())
+                    .collect();
+                md.push_str(&format!("| {} |\n", cells.join(" | ")));
+                if i == 0 {
+                    md.push_str(&format!("|{}\n", " --- |".repeat(cols)));
+                }
+            }
+            md.push('\n');
+        }
+    };
+    for p in r.paras.iter().filter(|p| !p.copy) {
+        match p.container {
+            Container::Table { table: t, row, col } => {
+                if table.as_ref().is_some_and(|(id, _)| *id != t) {
+                    flush(&mut md, &mut table);
+                }
+                let rows = &mut table.get_or_insert_with(|| (t, Vec::new())).1;
+                while rows.len() <= row {
+                    rows.push(Vec::new());
+                }
+                while rows[row].len() <= col {
+                    rows[row].push(String::new());
+                }
+                let cell = &mut rows[row][col];
+                let text = p.text.replace('|', "\\|").replace('\n', "<br>");
+                if !text.trim().is_empty() {
+                    if !cell.is_empty() {
+                        cell.push_str("<br>");
+                    }
+                    cell.push_str(text.trim());
+                }
+            }
+            Container::Body => {
+                flush(&mut md, &mut table);
+                if !p.text.trim().is_empty() {
+                    md.push_str(&p.text);
+                    md.push_str("\n\n");
+                }
+            }
+            _ => {}
+        }
+    }
+    flush(&mut md, &mut table);
+    md
+}
+
+/// 真实副本（Phase 6）：几份论文和学校规范读出来的正文（Markdown）交给 `word_create` 生成新的 .docx，
+/// 引擎读回来标题一个不少、表格个数一样，Word 打得开、导得出 PDF
+///
+///   ENGINE_WORD_REAL=local cargo test --features samples --test word_app word_creates_from_real -- --ignored --nocapture
+#[test]
+#[ignore = "要本机装的 Word 和真实副本：ENGINE_WORD_REAL=<目录>；用已经授权过的五个路径"]
+fn word_creates_from_real_files() {
+    use engine_core::Cancel;
+    use engine_core::call::AttachmentContent;
+    use engine_core::cli::LocalHost;
+    use engine_word::read::Container;
+
+    let dir = PathBuf::from(std::env::var_os("ENGINE_WORD_REAL").expect("设 ENGINE_WORD_REAL"));
+    let picks = [
+        "real-thesis/src/毕业论文_终稿.docx",
+        "real-thesis/src/毕业论文_完整稿_1.0.docx",
+        "real-thesis/req/Requirement_1.docx",
+        "real-thesis/req/Requirement_2.docx",
+    ];
+    let heads = |r: &engine_word::Reading| -> Vec<String> {
+        r.paras
+            .iter()
+            .filter(|p| !p.copy && p.container == Container::Body && p.text.starts_with('#'))
+            .map(|p| p.plain.trim().to_string())
+            .collect()
+    };
+    let tables = |r: &engine_word::Reading| -> usize {
+        let mut ids: Vec<usize> = r
+            .paras
+            .iter()
+            .filter_map(|p| match p.container {
+                Container::Table { table, .. } => Some(table),
+                _ => None,
+            })
+            .collect();
+        ids.dedup();
+        ids.len()
+    };
+    let read = |bytes: &[u8]| {
+        Document::open(bytes)
+            .unwrap()
+            .read(&ReadOptions {
+                parts: Parts::ALL,
+                view: View::Marked,
+                ..ReadOptions::ALL
+            })
+            .unwrap()
+    };
+    let mut files = Vec::new();
+    for rel in picks {
+        let src = read(&std::fs::read(dir.join(rel)).unwrap());
+        let md = markdown_of(&src);
+        let stem = Path::new(rel)
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let host = LocalHost { yes: false };
+        let cancel = Cancel::new();
+        let out = engine_word::tools::call(
+            "word_create",
+            &serde_json::json!({ "markdown": md, "name": stem }),
+            &host.ctx(&cancel),
+        )
+        .unwrap_or_else(|e| panic!("{rel}：{e:?}"));
+        let bytes = match &out.attachments[0].content {
+            AttachmentContent::Bytes(b) => b.clone(),
+            _ => panic!("附件应是字节"),
+        };
+        let made = read(&bytes);
+        assert_eq!(heads(&made), heads(&src), "{rel}：标题");
+        assert_eq!(tables(&made), tables(&src), "{rel}：表格个数");
+        println!(
+            "{rel}：Markdown {} 字，标题 {} 个、表格 {} 个，新文件 {} 段",
+            md.chars().count(),
+            heads(&src).len(),
+            tables(&src),
+            made.paras.len()
+        );
+        files.push((format!("created-from-{stem}"), bytes));
+    }
+    let keep = Path::new(env!("CARGO_MANIFEST_DIR")).join("local/runs/v0.3.0/word-check");
+    assert_eq!(through_slots(&files, &keep), 0);
+}

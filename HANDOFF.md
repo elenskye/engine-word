@@ -1,104 +1,93 @@
 # HANDOFF
 
-更新：2026-11-30 · v0.3.0 Phase 3、4、5 做完 · 本机 Claude（从 Pith 的会话来，Pith `CLAUDE.md` 规则 10；站主说 Phase 3、4、5 一起做）
-
-> 2026-11-30：先做完引擎、再接 App（`decisions/0005`，总仓库 `0016`）。v0.3 的范围见 `decisions/0006`，润色写回的规矩见 `decisions/0008`。
+更新：2026-12-01 · v0.3.0 发版（Phase 6 收尾）· 本机 Claude（从 Pith 的会话来，Pith `CLAUDE.md` 规则 10）
 
 > 准则（2026-12-01，总仓库 `docs/decisions/0017`，见 `CLAUDE.md`「二」「三」）：引擎的会话能直接改用到它的 App（Pith、Pomelo、Peck；直接、间接用到和正在接的都算），动之前必读 App 的 `CLAUDE.md`、照它的规矩做；App 没在做新版时改钉、改接口算补丁号，照 App 的规矩装正式版。改已有接口不用再先问，同一轮把用到它的引擎和 App 都改好（在 App 的会话里改照旧先问）。所有引用统一钉最新 tag，用法的差别写进文档。v1.0.0 只是完全体的标志，不冻结。
 
 ## 现在在哪
 
-v0.2.0 已发（tag `v0.2.0`，已推）。**v0.3.0「生成与润色」**做到 Phase 5（Phase 表见 `ROADMAP.md`），等站主说「进入下一期」开 Phase 6 收尾。版本号是 0.3.0，还没打 tag。
+**v0.3.0「生成与润色」已发**：tag `v0.3.0`（本机打的，等推）。接口和工具清单的变化见 `CHANGELOG.md`，Phase 表见 `ROADMAP.md`。还没有 App 钉 engine-word（v0.6 接 Pith），所以这次发版没有要改钉的。下一版 v0.4.0「排版与样式」。
 
-| Phase | commit | 一句话 |
-| --- | --- | --- |
-| 1 对照和稳定编号 | `bca475b` | 钉 engine-core `v0.5.0`；读和找的每段带 `key`；旧代码的对照存进 `tests/fixtures/baseline/v0.3/`；润色样本 |
-| 2 中性文档和写出 | `bd9167a` | `neutral`、`create`：中性文档写成 .docx（素净、App 交的样子、模板），写出前读回核对；借 Word 核对 |
-| 3 三处换过来和 `word_create` | `257bd08` | `neutral::from_markdown`；Pith 报告、见字如面的转换函数；和旧代码比，差别写进 `DIFF.md`；`word_create` |
-| 4 润色写回：正文和表格 | `ebda32b` | `edit::apply`；Pomelo 的 16 个用例逐字节一样；不行的那几处不改、别的照改 |
-| 5 引文、脚注、页眉页脚，`word_edit` | 这一轮的最后一笔 | 段内的域、引文控件只锁里面的字；脚注尾注、页眉页脚能改；`word_edit` |
+## 这一轮（Phase 6）
 
-### 站主这一轮定的（提问功能，`decisions/0008`）
+**Zotero「Refresh」卡住：查清了，不是引擎的问题，已在站主的 Mac 上绕过去**
 
-- 一批改动里有几处不行时：**其余照改，列出没改的**；一处都没改成才报错、不交文件。
-- 表格格子、脚注尾注、页眉页脚：**只改字和粗斜下划线**（不加段、不删段、不改标题列表，空文字是把字删光）。
-- 带引文的段：**在说明里列出不能动的那几处**（「引文不能改：（Campbell 等，1954）、……」），正文写法不变。
+- 现象：Word 里点 Zotero 选项卡的「Refresh」，Zotero 未响应，Word 报「Word could not communicate with Zotero」。
+- 原因：Zotero 9.0.3 新加的附件同步「文件变动监视」（`fileChangeWatcher_fsevents.js`）。每次启动后第一次同步，它从上次记下的事件号起，在**主线程**上回放整块盘的文件事件（`FSEventStreamFlushSync`）。这台 Mac 编译动得多，约 10 秒 / 1 亿条，隔几天就要几十秒到几分钟。强退的话新事件号没记下，下次启动又从头回放，所以每次都卡。证据：`/Library/Logs/DiagnosticReports/zotero_2026-12-01-0922*.hang`（主线程卡在 `FSEventStreamFlushSync`，fseventsd 在读历史日志）；同样的回放用一个小程序量过：1 亿条约 9.5 秒，4 亿条约 40 秒。
+- 复现：把 Zotero 记下的事件号往回拨 3 亿条、重开 Zotero、点 Refresh：卡约 40 秒，Word 报连不上。原稿不经引擎也一样卡（和文件无关）。
+- 绕过（站主定：留着）：Zotero 配置文件夹里加了 `~/Library/Application Support/Zotero/Profiles/d6sg8mbj.default/user.js`，一行：启动时把 `extensions.zotero.sync.storage.watcher.fsEventsEventID` 清空，Zotero 改用以前的全量扫描。同样拨回 3 亿条再试：不卡，Refresh 5.7 秒完成。**撤销**：删掉这个 `user.js`。Zotero 官方修了以后再删。改前的 `prefs.js` 存在会话临时目录（会被清，不用留）。
+- 验收结果：引文旁加了「（改）」的那份，Refresh 照常，30 处「（改）」都在。
 
-### Phase 3：三处换过来和 `word_create`
+**Refresh 后参考文献表变成 Aptos**：原稿也一样，是 Zotero 重写参考文献表时套了文档的「Bibliography」样式、那个样式没设字体。站主定：排进 v0.4，排版时把「Bibliography」样式按规范设好（`ROADMAP.md`、设计稿 §6 记了）。
 
-- **`neutral::from_markdown(md, &sources)`**（`src/neutral/markdown.rs`，pulldown-cmark `^0.13.6`，和 engine-txt 同一个，登记了 `THIRD_PARTY.md`）：标题 1–6、多层列表、任务框、表格（第一行作表头）、引用、代码、分隔线、粗斜删除线代码、链接（只收 http/https/mailto）、脚注 `[^1]`；软换行、硬换行都是段内换行（和 Pomelo 一样）；图片写成「[图：说明]」；`sources` 不空时文末加「出处」一节。
-- **转换函数**（`tests/convert/mod.rs`，接入时 App 照抄）：`from_pith_report`（Pith `render::Doc` 的 JSON）、`from_article`（见字如面的块、主题、选项）。
-- **和旧代码比**（`tests/create_baseline.rs`）：12 份旧生成的输入走引擎，纯文字抹掉 `DIFF.md` 前三条后逐字一样；标题、表格、图、文档内跳转逐个一样，列表、外部链接除了写明的差别也一样。差别 8 条在 `tests/fixtures/baseline/v0.3/DIFF.md`（表格后的空段、真链接、真列表编号、目录 1–3 级、页眉一行字……）。
-- **`word_create`**（`tools/word_create.json`）：`markdown`（+`sources`）或 `doc`、`title`、`look`、`template`、`name`；图片 `src` 是文件路径，经 `Ctx.files` 读；新文件作附件（engine-core 的 `Attachment`），命令行 `--out <目录>` 写出；文件名默认用标题，没有用第一个标题段。
-- **借 Word**：12 份都打得开、导得出 PDF（`local/runs/v0.3.0/word-check/`）。为了不让站主再点授权，`tests/word_app.rs` 把要核对的文件轮流放进已经授权过的五个路径（`SLOTS`），PDF 另存一份。
+**测试里的漏洞（修了）**：`tests/edit_citations.rs` 取域的正则只认不带属性、格式的 `<w:r>`，真实论文里的域一个都没取到，「Zotero 域逐字节不差」那条在真实副本上是空过的（样本上是真比了）。改成认带属性、格式的 run、域里套域、`fldSimple`、带属性的 `w:sdt`，放进 `tests/fields/mod.rs`，加了自测；真实副本那条现在断言至少取到 64 个 Zotero 域。重跑：65 个域和控件（Zotero 64 个）逐字节不差。
 
-### Phase 4：润色写回（正文和表格）
+**HANDOFF 留下的问题**
 
-- **`edit::apply(&doc, &edits) -> Edited { bytes, changed, rejected, parts }`**（`src/edit.rs`）：照 Pomelo `edit_docx` 的字差映射（没改的字留在原 run、插入的字跟旁边的格式、粗斜下划线变了才拆 run；`# ` / `- ` / `1. ` 改标题列表，样式和编号从文档自己的取；空行加段、空文字删段）。
-- **写法**：roxmltree 定位（「读」用的解析器，编号和字一一对得上）、按字节替换，没改的字节原样（`decisions/0008` 写了为什么不用 `XmlDoc`）。
-- **写出前核对**：读回来逐段比（改的、加的、删的、没动的），没点名的部件逐字节比，改了的部件用 `verify::story_of` 比域代码、书签、超链接、图片、修订、公式和结构个数。不过报 `verify_failed`。
-- `Error` 加了 `ParaMismatch`、`NotEditable`；`read::HeaderKind` 能反序列化。
-- 修了 Pomelo 的两处：改标题时丢分节符；段末带换行的段一改就碰到换行。
+- 见字如面的列表编号：有序列表每层都是「1.」（原来第二层是「a.」），和 App 页面上（HTML）看到的一样（`src/create.rs`；`DIFF.md` 第 4 条、`tests/create.rs`）。
+- 「电话→手机」挨着「制表符→空格」一起不改：拆不开（分不清哪个新字顶替了制表符），定了不拆；原因改成「……原样留着，旁边的字照常改」，`word_edit` 的说明也写了，模型照着重写一次就成（`src/edit.rs`、`tools/word_edit.json`、`decisions/0008`、`tests/edit.rs`）。
+- `outline` 只认正文里的标题：和 docx-engine 一样，挪到 v0.4 搬 `structure` 时一起看（`ROADMAP.md`）。
 
-### Phase 5：引文、脚注、页眉页脚、`word_edit`
+**真实副本全量核对加强**
 
-- **「读」**：只有目录、参考文献表、页码三种域和跨段的域整段不能改；段内的引文、交叉引用、题注编号、超链接、日期、插件的域，和段里的内容控件（Pith 的引文控件），列在 `Para.locked`（`kind`、`text`），说明里写「引文不能改：……」。段落整个在内容控件里的照旧整段不能改。
-- **`edit`**：这几处里面的字不动，碰到的那一处不改（「改到了引文「（张三，2020）」」），前后新写的字放在外面；有它们的段不能整段删。脚注尾注用 `note`（第几条）或 `id`，页眉页脚用 `section` + `kind`。`Edit::for_para(&Para, text)` 照「读」给的一段拼（App 接线用）。`Changed`、`Rejected` 带 `edit`（第几处改动），按先后排。
-- **`word_edit`**（`tools/word_edit.json`）：`file`、`edits`、`name`；交回附件和报告；一处都没改成时报错（`para_mismatch` / `not_editable` / `bad_range`，`message` 列出每一处）。只收 .docx（.docm 等交回同一种）。
-- `word_read` 的说明、`docs/toolkit.md`、设计稿 §4 §5、README 跟着改了。
+- `tests/edit.rs` 的随机改：每份文件带引文的段、表格格子、脚注尾注、页眉页脚有的话各至少挑一段，按种类数；改了的部件里每个域和内容控件的原文逐字节比。
+- 新测试 `word_creates_from_real_files`（`tests/word_app.rs`）：两份真实论文、两份学校规范用「读」读出的 Markdown 交给 `word_create`，读回来标题一个不少、表格个数一样，Word 打得开、导得出 PDF。
+
+**文档**：`CHANGELOG.md` 写了 v0.3.0；`README.md`、`docs/toolkit.md`、`docs/design.md` 去掉 Phase 过程记录、改成发版后的样子（设计稿 §6 加了「Bibliography」样式）；`ROADMAP.md` 的 v0.2、v0.3 表压成一期一行。
+
+改的文件：`src/create.rs`、`src/edit.rs`、`tools/word_edit.json`、`tests/{create,edit,edit_citations,word_app}.rs`、`tests/fields/mod.rs`（新）、`tests/fixtures/baseline/v0.3/DIFF.md`、`CHANGELOG.md`、`README.md`、`ROADMAP.md`、`HANDOFF.md`、`docs/{design,toolkit}.md`、`docs/decisions/0008-polish-write-back.md`。
 
 ## 测试
 
-- `./scripts/check.sh`：**通过**。默认配置 48 个测试、`samples` 配置 103 个，忽略的是真实副本和借 Word 的；clippy 跑默认、`samples`、Linux + `samples`。
-- Pomelo 的润色用例（`tests/edit_baseline.rs`）：**16 个改成的逐字节一样**；5 个拒绝的照旧拒绝、原因一样（合并格子那个按「其余照改」别的格子改了）；4 个按 Pomelo「项」才有的写不出来（整表改成字、删表、加行、整格改好几段），列在测试里。
-- 真实副本 v0.2 那套：**通过**，53 份里 0 份不过（32 份 .docx）。
+- `./scripts/check.sh`：**通过**（fmt、默认和 `samples` 两种配置的测试、clippy 含 Linux）。
+- 真实副本 v0.2 那套：**通过**，53 份（.docx 32 份）0 份不过。
 
   ```bash
   ENGINE_WORD_REAL=local cargo test --release --test real -- --ignored --nocapture
   ```
 
-- 真实副本的润色（正文、脚注尾注、页眉页脚）：**通过**，32 份 .docx 每段原样写回 15,609 段逐字节一样，随机改 738 段只变了这几段。
+- 真实副本的润色：**通过**。32 份每段原样写回 15,609 段逐字节一样；随机改 973 段（带引文的段 121、表格格子 576、页眉页脚 71、别的正文 205），只有这几段变了，域和控件原文不变。脚注尾注 0：真实副本里只有分隔符、没有脚注正文，脚注尾注的润色只在样本上验过。
 
   ```bash
   ENGINE_WORD_REAL=local cargo test --release --features samples --test edit -- --ignored --nocapture
   ```
 
-- 借 Word：**通过**。Phase 3 换过来的 12 份、改过的润色样本、两份随机改过的真实论文、引文旁加了字的那份（下一条），都打得开、导得出 PDF（`local/runs/v0.3.0/word-check/`），没弹授权。Phase 2 那 5 份的测试没重跑（这一轮没动 `create`）。
-
-  ```bash
-  ENGINE_WORD_REAL=local cargo test --features samples --test word_app -- --ignored --nocapture
-  ```
-
-- Zotero 核对用的副本：`毕业论文_终稿.docx` 里 30 段带引文的段（v0.2 时整段不能改的那 30 段）都在引文后加了「（改）」，63 个 Zotero 域的原文一字节不差：`local/runs/v0.3.0/zotero-check/毕业论文_终稿-引文旁加了（改）.docx`。
+- Zotero 核对用的副本：**通过**，带引文的段 30 段全改成，64 个 Zotero 域逐字节不差（`local/runs/v0.3.0/zotero-check/`）。
 
   ```bash
   ENGINE_WORD_REAL=local cargo test --features samples --test edit_citations -- --ignored --nocapture
   ```
 
+- 借 Word：**通过**，25 份都打得开、导得出 PDF：Phase 2 的 5 份（有序列表改了，重跑）、换过来的 12 份、改过的 4 份（润色样本、两份随机改过的真实论文、引文旁加了字的那份）、真实论文和规范读出的 Markdown 生成的 4 份（两份论文标题 26、24 个，表格各 2 个，读回来一个不少）。
+
+  ```bash
+  ENGINE_WORD_REAL=local cargo test --features samples --test word_app -- --ignored --nocapture --test-threads=1
+  ```
+
+- Word 里点 Zotero「Refresh」：**照常**（本机 Claude 用 computer use 点的，见上）。
+
 ## 未完成与已知问题
 
-- **Zotero「Refresh」没在 Word 里点过**：域代码逐字节不变，按理照常；要站主点一次（见「等你」）。
-- 一处 = 连着的一串改动：「电话→手机」和「制表符→空格」挨着时一起不改（`decisions/0008`）；模型分开写两处就行。
-- 见字如面的列表：只有第二层是编号时编号写成「a.」（按层的格式），原来页面上写的是「1.」（`DIFF.md` 第 4 条）。
-- `outline` 的标题树只认正文里的标题，表格、文本框里的不算。
+- Zotero 9.0.3 的卡顿是 Zotero 自己的 Bug，`user.js` 只是绕过；Zotero 更新后可以删掉它试试。要报给 Zotero 的话站主在 forums.zotero.org 发（附上面的原因和 `.hang` 文件）。
+- Word 导出 PDF 偶尔走微软的在线服务，网络不好时弹「Can't export file」，`word_app` 的测试会超时、后面几份跟着失败；点掉对话框、关掉剩下的文档，重跑就好（这一轮遇到一次）。
 - 批注里的段不能改（v0.5 `word_comment`）；Pages：导出时会短暂开一个 Pages 窗口（`decisions/0003`）。
-- `CHANGELOG.md` 还没写 v0.3.0（Phase 6 发版时写）。
 
 ## 等你
 
-- **push**（在 `engine-word/` 里）：`main`。tag 等 Phase 6 发版时再打。
+- **push**（在 `engine-word/` 里，连 tag）：
+
+  ```bash
+  git push origin main --tags
+  ```
+
+  总仓库 `personal-engine-studio/` 的 `main` 也有一笔（engine-word 的状态）：
 
   ```bash
   git push origin main
   ```
 
-- **Zotero「Refresh」**（用户验收，不挡开发）：在 Finder 里打开 `engine-word/local/runs/v0.3.0/zotero-check/毕业论文_终稿-引文旁加了（改）.docx`，Word 里点 Zotero 选项卡的「Refresh」。看：引文和参考文献表照常刷新、不报错；引文后面的「（改）」还在。
-- 想看样子的话：`local/runs/v0.3.0/word-check/` 里的 PDF（12 份换过来的生成、4 份改过的）。
+- **想看样子的话**（用户验收，不挡开发）：`local/runs/v0.3.0/word-check/` 里的 PDF：换过来的 12 份、改过的 4 份（`edited-*`）、真实论文读出的 Markdown 生成的 4 份（`created-from-*`）；`local/word-check/` 里 Phase 2 的 5 份。`clean.sh --release` 会把 `local/runs/v0.3.0/` 挪进废纸篓，要看就从废纸篓里找，或重跑上面的 `word_app` 测试。
 
 ## 下一轮
 
-站主说「进入下一期」后开 Phase 6「收尾」：
-
-- 真实副本全量核对（已有的两套照跑）：拿几份真实论文的正文（`read` 读出的 Markdown 写法）用 `word_create` 生成新的 .docx，Word 打得开；
-- 写 `CHANGELOG.md`（v0.3.0：`create`、`neutral`、`edit`、`word_create`、`word_edit`、`Para.locked`、`fixed` 的变化、`Error` 的新种类、App 升级要改什么）；README、`docs/toolkit.md`、设计稿过一遍；
-- `./scripts/check.sh` → 打 tag `v0.3.0` → `./scripts/clean.sh --release --yes`。
+v0.4.0「排版与样式」：先在 `ROADMAP.md` 写 Phase 表给站主看（搬 Pith docx-engine 的 `format`、`structure`、`verify_structure`、`plan`、`spec`、`checks`、`report` 和测试；`word_style`、`word_format`、`word_check`；「Bibliography」样式；`outline` 认不认表格里的标题），站主看过再做。

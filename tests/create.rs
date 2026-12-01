@@ -157,6 +157,9 @@ mod on_samples {
         let numbering = part(&made.bytes, "word/numbering.xml");
         assert_eq!(numbering.matches("<w:num ").count(), 3, "每个列表从头编");
         assert!(numbering.contains(r#"<w:start w:val="5"/>"#));
+        // 有序的每层都是「1.」（和页面上一样），不是 a.、i.
+        assert!(!numbering.contains("lowerLetter") && !numbering.contains("lowerRoman"));
+        assert!(numbering.contains(r#"<w:numFmt w:val="decimal"/><w:lvlText w:val="%2."/>"#));
         // 目录：目录域，先写好 1–3 级的标题，跳到标题的书签
         let doc = part(&made.bytes, "word/document.xml");
         assert!(doc.contains(r#" TOC \o "1-3" \h \z \u "#));

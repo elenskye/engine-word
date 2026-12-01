@@ -17,6 +17,9 @@ use engine_word::package::Package;
 use engine_word::read::{Container, ListKind, Parts, ReadOptions, View};
 use engine_word::samples;
 
+mod fields;
+use fields::fields_and_controls;
+
 fn all(bytes: &[u8]) -> engine_word::Reading {
     Document::open(bytes)
         .unwrap()
@@ -117,9 +120,47 @@ impl Lcg {
     }
 }
 
-/// 随机挑几段，把带格式标记的文字里的一个字（字母、数字、汉字）换成「改动」两个字；读回来只有这几段变了，
-/// 变成要的样子；别的部件逐字节不变
-fn random_edits(name: &str, bytes: &[u8], seed: u64, how_many: usize) -> Result<usize, String> {
+/// 改成了的段按种类数：带引文的段、表格格子、脚注尾注、页眉页脚、别的正文
+#[derive(Default, Clone, Copy)]
+struct Kinds([usize; 5]);
+
+impl Kinds {
+    const NAMES: [&str; 5] = ["带引文的段", "表格格子", "脚注尾注", "页眉页脚", "别的正文"];
+
+    fn of(group: usize, p: &engine_word::read::Para) -> usize {
+        match group {
+            1 => 2,
+            2 => 3,
+            _ if !p.locked.is_empty() => 0,
+            _ if matches!(p.container, Container::Table { .. }) => 1,
+            _ => 4,
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.0.iter().sum()
+    }
+
+    fn add(&mut self, other: Kinds) {
+        for (a, b) in self.0.iter_mut().zip(other.0) {
+            *a += b;
+        }
+    }
+
+    fn show(&self) -> String {
+        Self::NAMES
+            .iter()
+            .zip(self.0)
+            .map(|(n, k)| format!("{n} {k}"))
+            .collect::<Vec<_>>()
+            .join("、")
+    }
+}
+
+/// 随机挑几段（每种段——带引文的、表格格子、脚注尾注、页眉页脚——有的话至少挑一段），把带格式标记的文字里的一个字
+/// （字母、数字、汉字）换成「改动」两个字；读回来只有这几段变了，变成要的样子；没点名的部件逐字节不变，改了的部件里
+/// 每个域和内容控件的原文逐字节不变
+fn random_edits(name: &str, bytes: &[u8], seed: u64, how_many: usize) -> Result<Kinds, String> {
     let r = all(bytes);
     // 正文、脚注尾注、页眉页脚里一起挑：(哪一组, 组里第几段)
     let groups = [&r.paras, &r.notes, &r.headers];
@@ -136,10 +177,18 @@ fn random_edits(name: &str, bytes: &[u8], seed: u64, how_many: usize) -> Result<
         })
         .collect();
     if pick.is_empty() {
-        return Ok(0);
+        return Ok(Kinds::default());
     }
     let mut rng = Lcg(seed);
     let mut chosen: Vec<usize> = Vec::new();
+    for kind in 0..4 {
+        let of_kind: Vec<usize> = (0..pick.len())
+            .filter(|&i| Kinds::of(pick[i].0, &groups[pick[i].0][pick[i].1]) == kind)
+            .collect();
+        if !of_kind.is_empty() {
+            chosen.push(of_kind[rng.next(of_kind.len())]);
+        }
+    }
     for _ in 0..how_many.min(pick.len()) {
         let i = rng.next(pick.len());
         if !chosen.contains(&i) {
@@ -233,7 +282,20 @@ fn random_edits(name: &str, bytes: &[u8], seed: u64, how_many: usize) -> Result<
             return Err(format!("{name}：{} 不该变", e.name));
         }
     }
-    Ok(want.len() - out.rejected.len())
+    for part in &out.parts {
+        let before = String::from_utf8_lossy(a.get(part).unwrap_or_default()).to_string();
+        let after = String::from_utf8_lossy(b.get(part).unwrap_or_default()).to_string();
+        if fields_and_controls(&before) != fields_and_controls(&after) {
+            return Err(format!("{name}：{part} 里的域或内容控件变了"));
+        }
+    }
+    let mut done = Kinds::default();
+    for (k, w) in want.iter().enumerate() {
+        if !out.rejected.iter().any(|x| x.edit == k) {
+            done.0[Kinds::of(w.0.0, &groups[w.0.0][w.0.1])] += 1;
+        }
+    }
+    Ok(done)
 }
 
 #[test]
@@ -247,13 +309,14 @@ fn every_sample_paragraph_round_trips() {
 
 #[test]
 fn random_edits_touch_only_the_named_paragraphs() {
-    let mut done = 0;
+    let mut done = Kinds::default();
     for (k, (name, bytes)) in sample_files().into_iter().enumerate() {
         for seed in 0..4u64 {
-            done += random_edits(&name, &bytes, seed * 31 + k as u64, 5).unwrap();
+            done.add(random_edits(&name, &bytes, seed * 31 + k as u64, 5).unwrap());
         }
     }
-    assert!(done > 100, "{done}");
+    assert!(done.total() > 100, "{}", done.show());
+    assert!(done.0.iter().all(|&k| k > 0), "{}", done.show());
 }
 
 // ---------- 几种情况 ----------
@@ -434,6 +497,21 @@ fn one_bad_spot_leaves_the_rest_of_the_paragraph() {
     assert_eq!(out.rejected.len(), 1);
     assert!(out.rejected[0].why.contains("制表符"), "{:?}", out.rejected);
     assert_eq!(all(&out.bytes).paras[0].plain, "手机号\t123");
+
+    // 挨着时算一处，一起不改；说明里告诉模型制表符原样留着、旁边的字照常改，照着重写一次就成
+    let b = tiny(
+        r#"<w:p><w:r><w:t>电话</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>123</w:t></w:r></w:p>"#,
+    );
+    let out = apply(&b, &[Edit::body(1, "电话", "手机 123")]);
+    assert!(out.changed.is_empty());
+    assert!(
+        out.rejected[0].why.contains("原样留着"),
+        "{:?}",
+        out.rejected
+    );
+    let out = apply(&b, &[Edit::body(1, "电话", "手机\t123")]);
+    assert!(out.rejected.is_empty(), "{:?}", out.rejected);
+    assert_eq!(all(&out.bytes).paras[0].plain, "手机\t123");
 }
 
 // ---------- 真实副本 ----------
@@ -468,7 +546,7 @@ fn real_files_round_trip_and_take_random_edits() {
     }
     walk(Path::new(&dir), &mut list);
     let mut problems = Vec::new();
-    let (mut paras, mut edited) = (0, 0);
+    let (mut paras, mut edited) = (0, Kinds::default());
     for (k, f) in list.iter().enumerate() {
         let name = f.file_name().unwrap().to_string_lossy().to_string();
         let bytes = std::fs::read(f).unwrap();
@@ -481,15 +559,17 @@ fn real_files_round_trip_and_take_random_edits() {
         }
         for seed in 0..3u64 {
             match random_edits(&name, &bytes, seed * 97 + k as u64, 8) {
-                Ok(n) => edited += n,
+                Ok(n) => edited.add(n),
                 Err(e) => problems.push(e),
             }
         }
         println!("✓ {name}");
     }
     println!(
-        "{} 份：原样写回 {paras} 段，随机改了 {edited} 段，不过 {} 处",
+        "{} 份：原样写回 {paras} 段，随机改了 {} 段（{}），不过 {} 处",
         list.len(),
+        edited.total(),
+        edited.show(),
         problems.len()
     );
     for p in &problems {

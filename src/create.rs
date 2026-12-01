@@ -1337,11 +1337,9 @@ impl<'a> Writer<'a> {
             self.lists += 1;
             let mut lv = String::new();
             for (l, ord) in level_ordered.iter().enumerate() {
+                // 有序的每层都是「1.」：和 App 页面上（HTML 的有序列表）看到的一样
                 let (fmt, text) = if *ord {
-                    (
-                        ["decimal", "lowerLetter", "lowerRoman"][l % 3],
-                        format!("%{}.", l + 1),
-                    )
+                    ("decimal", format!("%{}.", l + 1))
                 } else {
                     ("bullet", ["•", "◦", "▪"][l % 3].to_string())
                 };
