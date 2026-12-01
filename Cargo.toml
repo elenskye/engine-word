@@ -1,6 +1,6 @@
 [package]
 name = "engine-word"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Peck、Pith、Pomelo 共用的 Word 引擎：读、生成、润色写回、排版、独立核对"

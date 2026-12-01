@@ -1,4 +1,4 @@
-# 一次性工具：用 Pith 现在的 docx-engine 对样本和真实副本跑一遍，存成对照（v0.2.0 Phase 1）。
+# 一次性工具：用 Pith 现在的 docx-engine 对样本和真实副本跑一遍，存成对照（v0.2.0 Phase 1；v0.4.0 Phase 1 加 format）。
 # 不属于 engine-word 的构建，不进 check.sh；要求 Pith 仓库在 ~/Documents/GitHub/pith（相对本目录 ../../../../pith），只读。
 [package]
 name = "pith-baseline"
