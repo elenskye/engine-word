@@ -20,6 +20,7 @@ use engine_word::read::{HeaderKind, Parts, ReadOptions, View};
 use engine_word::samples;
 
 mod convert;
+mod format_cases;
 
 /// 站主在 Word 里授权过的文件名（同一个路径以后不用再点）
 const SLOTS: [&str; 5] = [
@@ -404,5 +405,38 @@ fn word_creates_from_real_files() {
         files.push((format!("created-from-{stem}"), bytes));
     }
     let keep = Path::new(env!("CARGO_MANIFEST_DIR")).join("local/runs/v0.3.0/word-check");
+    assert_eq!(through_slots(&files, &keep), 0);
+}
+
+/// 排好的文件（v0.4.0 Phase 3）：样本里带结构类要求的三份；有 `ENGINE_WORD_REAL` 时再加真实论文按十个用例排好的，
+/// Word 打得开、导得出 PDF（PDF 在 `local/runs/v0.4.0/word-check/`）
+///
+///   ENGINE_WORD_REAL=local cargo test --features samples --test word_app word_opens_formatted -- --ignored --nocapture
+#[test]
+#[ignore = "要本机装的 Word；用已经授权过的五个路径"]
+fn word_opens_formatted_files() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let doc = |name: &str| {
+        match name {
+            "sample" => samples::build(),
+            "real-like" => samples::build_real_like(),
+            "thesis-like" => samples::build_thesis_like(),
+            _ => panic!("没有样本 {name}"),
+        }
+        .write()
+        .unwrap()
+    };
+    let mut files: Vec<(String, Vec<u8>)> =
+        format_cases::outputs(&root.join("tests/fixtures/baseline/v0.4/cases.json"), &doc)
+            .into_iter()
+            .filter(|(n, _)| n.contains("structure"))
+            .collect();
+    if let Some(real) = std::env::var_os("ENGINE_WORD_REAL").map(PathBuf::from) {
+        files.extend(format_cases::outputs(
+            &real.join("real-thesis/format-cases.json"),
+            &|d: &str| panic!("真实副本的用例不该用样本 {d}"),
+        ));
+    }
+    let keep = root.join("local/runs/v0.4.0/word-check");
     assert_eq!(through_slots(&files, &keep), 0);
 }

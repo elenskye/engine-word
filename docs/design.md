@@ -78,7 +78,7 @@
 - `Error` 加了 `BadRange`、`Cancelled` 和 `hint()`、`retry()`；`Format` 能序列化（`docx`、`pages`……）、有 `label()`。
 - `tools::{toolkit, manifest, call}`，命令行 `src/bin/engine-word.rs`。
 - v0.3：`neutral`（`Doc`、`from_markdown`，§3）、`create::docx`（§3）、`edit::{apply, Edit, In, Edited, Changed, Rejected}`（§5）；`read::Para` 加 `key`、`locked`；`Error` 加 `BadDoc`、`VerifyFailed`、`ParaMismatch`、`NotEditable`；`read::HeaderKind` 能反序列化、默认 `Default`。
-- v0.4（Phase 2 起）：`spec::Spec`（和它的各个部分、`same_font`、`cm_to_twips`）、`format::{apply, apply_with_plan, Report}`、`verify::{check_spec, check_spec_with_plan, check_protected, check_own_indents, check_page_breaks, verify_all, Check}`、`checks::{run, word_count, Kind, Outcome}`、`report::markdown` 照 Pith 原样搬，名字、JSON 字段、报告的写法都不改，Pith 接入时只换路径；规范没有结构类要求时排出的文件和 docx-engine 逐字节一样。`structure`（`apply`、`StructReport`）、`verify_structure`（`compare`、`check`）这一期只搬了格式排版要用的（子元素顺序、报告的类型），规范里有结构类要求时报 `Unsupported`，Phase 3 搬全。`Error::BadSpec` 的说法改成「排版规范或计划有误：…」（规范和计划都用它）。
+- v0.4：`spec::Spec`（和它的各个部分、`same_font`、`cm_to_twips`）、`format::{apply, apply_with_plan, Report}`、`structure::{apply, StructReport, Zone}`、`verify::{check_spec, check_spec_with_plan, check_protected, check_own_indents, check_page_breaks, verify_all, Check}`、`verify_structure::{compare, check}`、`checks::{run, word_count, Kind, Outcome}`、`report::markdown` 照 Pith 原样搬（Phase 2、3），名字、JSON 字段、报告的写法都不改，Pith 接入时只换路径；排出的文件和 docx-engine 逐字节一样。`Error::BadSpec` 的说法改成「排版规范或计划有误：…」（规范和计划都用它）。
 
 ```rust
 let doc = Document::open(&bytes)?;          // NotDocx / Damaged / Locked 分开报（已做）

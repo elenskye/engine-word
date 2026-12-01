@@ -15,7 +15,7 @@
 //!
 //! 排版（v0.4，`real_format`）：`<ENGINE_WORD_REAL>/real-thesis/format-cases.json` 的每个用例（论文、规范、计划）
 //! 用本引擎排一遍，和 `<对照>/v0.4/format/`（`tools/pith-baseline format` 写的）比：排出的文件逐字节一样，报告、
-//! 保真问题、规范核对、只检查的项都一样。带结构类要求的 Phase 3 之前报 `Unsupported`。
+//! 保真问题、规范核对、只检查的项都一样（带结构类要求的 Phase 3 起）。
 //!
 //!   ENGINE_WORD_REAL=local cargo test --test real real_format -- --ignored --nocapture
 
@@ -477,12 +477,9 @@ fn real_format() {
     for n in &t.same {
         println!("✓ {n}：和 Pith 逐字节一样");
     }
-    for n in &t.later {
-        println!("… {n}：有结构类要求，Phase 3 搬了再比");
-    }
     for p in &t.problems {
         println!("✗ {p}");
     }
     assert!(t.problems.is_empty());
-    assert!(!t.same.is_empty());
+    assert_eq!(t.same.len(), 10, "{:?}", t.same);
 }
