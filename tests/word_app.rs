@@ -523,7 +523,7 @@ fn word_opens_styled_files() {
     assert_eq!(through_slots(&files, &keep), 0);
 }
 
-/// v0.4 新补的几样（Phase 5 起）：合成样本两份（新生成目录 + 编号公式、更新已有目录），
+/// v0.4 新补的几样（Phase 5 起）：合成样本三份（新生成目录 + 编号公式、更新已有目录、四线表 + 表注 + 分隔线），
 /// 加 `tests/real.rs` 的 `real_extras` 存在 `local/runs/v0.4.0/extras/` 的真实论文、公开样本。
 /// Word 打开（不弹「更新域」：`display alerts` 关掉）、更新每个目录、导出 PDF 到
 /// `local/runs/v0.4.0/word-check/extras/`；目录的字、页码和标题对不对用 `local/checks/toc_pages.py` 看 PDF。
@@ -565,6 +565,14 @@ fn word_updates_tocs() {
             run(
                 samples::build(),
                 r#"{ "name": "x", "structure": { "toc": {} } }"#,
+                "{}",
+            ),
+        ),
+        (
+            "sample-four-line".into(),
+            run(
+                samples::build_extras(),
+                r#"{ "name": "x", "table_note": { "size_pt": 9, "align": "left", "first_line_indent_chars": 0 }, "structure": { "three_line_tables": true, "four_line_tables": true, "footnote_separator": { "length_ratio": 0.25, "width_pt": 0.75 } } }"#,
                 "{}",
             ),
         ),
