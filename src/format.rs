@@ -99,7 +99,7 @@ const R_ORDER: &[&str] = &[
     "oMath",
     "rPrChange",
 ];
-const STYLE_ORDER: &[&str] = &[
+pub(crate) const STYLE_ORDER: &[&str] = &[
     "name",
     "aliases",
     "basedOn",
@@ -123,7 +123,7 @@ const STYLE_ORDER: &[&str] = &[
     "tcPr",
     "tblStylePr",
 ];
-const SECT_ORDER: &[&str] = &[
+pub(crate) const SECT_ORDER: &[&str] = &[
     "headerReference",
     "footerReference",
     "footnotePr",
@@ -252,7 +252,7 @@ impl Book {
     }
 }
 
-fn q(w: &str, local: &str) -> String {
+pub(crate) fn q(w: &str, local: &str) -> String {
     format!("{w}:{local}")
 }
 
@@ -276,7 +276,7 @@ fn set_fonts(rpr: &mut El, w: &str, latin: Option<&str>, east: Option<&str>) {
     }
 }
 
-fn apply_text_style(style: &mut El, w: &str, ts: &TextStyle, body_size: f64) {
+pub(crate) fn apply_text_style(style: &mut El, w: &str, ts: &TextStyle, body_size: f64) {
     {
         let rpr = style.ensure_child(&q(w, "rPr"), w, STYLE_ORDER);
         set_fonts(
@@ -289,6 +289,16 @@ fn apply_text_style(style: &mut El, w: &str, ts: &TextStyle, body_size: f64) {
             for tag in ["b", "bCs"] {
                 let e = rpr.ensure_child(&q(w, tag), w, R_ORDER);
                 if b {
+                    e.remove_attr(&q(w, "val"));
+                } else {
+                    e.set_attr(&q(w, "val"), "0");
+                }
+            }
+        }
+        if let Some(i) = ts.italic {
+            for tag in ["i", "iCs"] {
+                let e = rpr.ensure_child(&q(w, tag), w, R_ORDER);
+                if i {
                     e.remove_attr(&q(w, "val"));
                 } else {
                     e.set_attr(&q(w, "val"), "0");
@@ -376,7 +386,7 @@ fn apply_text_style(style: &mut El, w: &str, ts: &TextStyle, body_size: f64) {
     }
 }
 
-fn style_mut<'a>(root: &'a mut El, w: &str, id: &str) -> Option<&'a mut El> {
+pub(crate) fn style_mut<'a>(root: &'a mut El, w: &str, id: &str) -> Option<&'a mut El> {
     let tag = q(w, "style");
     let key = q(w, "styleId");
     root.els_mut()
@@ -399,7 +409,7 @@ fn create_style(root: &mut El, w: &str, id: &str, name: &str, based_on: &str) {
 }
 
 /// 内置样式缺失时（Word 只写出用到的样式定义）按内置名新建，Word 按名字识别它们。
-fn create_builtin(
+pub(crate) fn create_builtin(
     root: &mut El,
     w: &str,
     name: &str,
@@ -596,14 +606,14 @@ fn format_styles(pkg: &mut Package, spec: &Spec, plan: &Plan, rep: &mut Report) 
 // ---------- 受保护段落：冻结外观 ----------
 
 /// 元素本地名 → 属性（本地名 → 未转义值）
-type Props = BTreeMap<String, BTreeMap<String, String>>;
+pub(crate) type Props = BTreeMap<String, BTreeMap<String, String>>;
 
 const FREEZE_P: &[&str] = &["spacing", "ind", "jc", "pageBreakBefore"];
 const FREEZE_R: &[&str] = &["rFonts", "b", "bCs", "color", "sz", "szCs"];
 const TOGGLES: &[&str] = &["pageBreakBefore", "b", "bCs"];
 
 /// 样式解析（排版器一侧）：沿 basedOn 链合并 pPr / rPr 的子元素。用于冻结受保护段落的外观。
-struct Resolver {
+pub(crate) struct Resolver {
     /// styleId → (basedOn, pPr 属性, rPr 属性)
     styles: BTreeMap<String, (Option<String>, Props, Props)>,
     default_para: Option<String>,
@@ -646,7 +656,7 @@ fn merge(acc: &mut Props, top: &Props) {
 }
 
 impl Resolver {
-    fn read(doc: &XmlDoc, w: &str) -> Resolver {
+    pub(crate) fn read(doc: &XmlDoc, w: &str) -> Resolver {
         let mut styles = BTreeMap::new();
         let mut default_para = None;
         for s in doc.root.els().filter(|e| e.name == q(w, "style")) {
@@ -700,7 +710,7 @@ impl Resolver {
         out
     }
 
-    fn para(&self, pstyle: Option<&str>) -> Props {
+    pub(crate) fn para(&self, pstyle: Option<&str>) -> Props {
         let mut acc = self.defaults_p.clone();
         for s in self.chain(pstyle.or(self.default_para.as_deref())) {
             merge(&mut acc, &s.1);
@@ -708,7 +718,7 @@ impl Resolver {
         acc
     }
 
-    fn run(&self, pstyle: Option<&str>, rstyle: Option<&str>) -> Props {
+    pub(crate) fn run(&self, pstyle: Option<&str>, rstyle: Option<&str>) -> Props {
         let mut acc = self.defaults_r.clone();
         for s in self.chain(pstyle.or(self.default_para.as_deref())) {
             merge(&mut acc, &s.2);
@@ -1616,4 +1626,48 @@ pub fn apply_with_plan(pkg: &mut Package, spec: &Spec, plan: &Plan) -> Result<Re
     rep.page_breaks_not_doubled = keep_single_page_breaks(pkg, &top_protected)?;
     rep.parts_changed = pkg.changed_parts().into_iter().map(String::from).collect();
     Ok(rep)
+}
+
+/// 排一份文档的全部结果（`run`）：报告总有；保真核对不过时不交文件
+#[derive(Debug, Serialize)]
+pub struct Formatted {
+    /// 排好的新文件；保真核对不过（有不该变的变了）时是 `None`
+    #[serde(skip)]
+    pub bytes: Option<Vec<u8>>,
+    /// 排版做了什么
+    pub report: Report,
+    /// 保真问题（空的才交文件）
+    pub problems: Vec<crate::verify::Problem>,
+    /// 规范逐项是否生效（有不符合的照样交文件，报告里写清）
+    pub checks: Vec<crate::verify::Check>,
+    /// 中文报告（`report::markdown`）
+    #[serde(skip)]
+    pub markdown: String,
+}
+
+impl Formatted {
+    /// 规范核对里不符合的项数
+    pub fn failed(&self) -> usize {
+        self.checks.iter().filter(|c| !c.ok).count()
+    }
+}
+
+/// 按规范和计划排一份文档，照 Pith 排版 Agent 的顺序：排格式和结构 → 写出 → 读回 → 另一个解析器核对（`verify_all`）→ 报告。
+/// 原文档不动；保真核对不过时 `bytes` 是 `None`（不交文件），报告照样有。
+pub fn run(doc: &crate::Document, spec: &Spec, plan: &Plan) -> Result<Formatted> {
+    spec.validate()?;
+    let original = doc.package();
+    let mut pkg = original.clone();
+    let report = apply_with_plan(&mut pkg, spec, plan)?;
+    let bytes = pkg.write()?;
+    let after = Package::read(&bytes)?;
+    let (problems, checks) = crate::verify::verify_all(original, &after, spec, plan)?;
+    let markdown = crate::report::markdown(Some(&report), &problems, &checks);
+    Ok(Formatted {
+        bytes: problems.is_empty().then_some(bytes),
+        report,
+        problems,
+        checks,
+        markdown,
+    })
 }

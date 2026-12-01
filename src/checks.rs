@@ -20,6 +20,8 @@ pub enum Kind {
     ReferencesCount,
     /// 图、表编号是否按章（图 2.1）
     CaptionByChapter,
+    /// 全文字数（min–max）：正文和表格，按 Word「字数」的算法（v0.4 新加）
+    WordCount,
 }
 
 impl Kind {
@@ -29,6 +31,7 @@ impl Kind {
             Kind::KeywordsCount => "关键词个数",
             Kind::ReferencesCount => "参考文献条数",
             Kind::CaptionByChapter => "图表按章编号",
+            Kind::WordCount => "全文字数",
         }
     }
 }
@@ -185,11 +188,17 @@ fn keywords(o: &Outline, min: Option<f64>, max: Option<f64>) -> Outcome {
 
 fn references(o: &Outline, min: Option<f64>) -> Outcome {
     let kind = Kind::ReferencesCount;
-    // 先认参考文献样式（Pith、Zotero 的书目都用它），没有再按「参考文献」标题往后数
+    // 先认参考文献样式（Pith、Zotero 的书目都用它），没有再按「参考文献」标题往后数。
+    // 表格、文本框里的不算：有的论文把表格文字设成参考文献样式（v0.4 修，Pith docx-engine 会把它们也数进去）
     let mut entries: Vec<&Para> = o
         .paragraphs
         .iter()
-        .filter(|p| p.style.eq_ignore_ascii_case("bibliography") && p.chars() > 0)
+        .filter(|p| {
+            p.style.eq_ignore_ascii_case("bibliography")
+                && p.chars() > 0
+                && !p.in_table
+                && !p.in_textbox
+        })
         .collect();
     let mut how = "按参考文献样式的段落数";
     if entries.is_empty() {
@@ -285,12 +294,47 @@ fn captions(o: &Outline) -> Outcome {
     }
 }
 
+/// 全文字数：正文和表格里的段落（不含文本框、脚注尾注、页眉页脚），按 `word_count` 数。
+/// 和 Word「字数统计」不勾「包括文本框、脚注和尾注」时的数对得上，只差中西文共用的标点（破折号、弯引号这类，
+/// Word 看字体决定算不算一个字）：两份真实论文实测分别差 5、4 个（约万分之二）。
+fn total(o: &Outline, min: Option<f64>, max: Option<f64>) -> Outcome {
+    let kind = Kind::WordCount;
+    let mut text = String::new();
+    let mut paras = 0;
+    for p in o.paragraphs.iter().filter(|p| !p.in_textbox) {
+        if p.chars() > 0 {
+            paras += 1;
+        }
+        text.push_str(&p.text);
+        text.push('\n');
+    }
+    if paras == 0 {
+        return Outcome {
+            kind,
+            ok: None,
+            value: "没找到".into(),
+            detail: "正文里没有字".into(),
+        };
+    }
+    let n = word_count(&text);
+    Outcome {
+        kind,
+        ok: Some(in_range(n, min, max)),
+        value: format!("{n} 字"),
+        detail: format!(
+            "{}；正文和表格 {paras} 段（不含文本框、脚注尾注、页眉页脚），按 Word「字数」的算法统计，和 Word 可能差几个字（破折号、弯引号这类标点）",
+            range_text(min, max, "字")
+        ),
+    }
+}
+
 pub fn run(o: &Outline, kind: Kind, min: Option<f64>, max: Option<f64>) -> Outcome {
     match kind {
         Kind::AbstractZhChars => abstract_zh(o, min, max),
         Kind::KeywordsCount => keywords(o, min, max),
         Kind::ReferencesCount => references(o, min),
         Kind::CaptionByChapter => captions(o),
+        Kind::WordCount => total(o, min, max),
     }
 }
 
@@ -377,8 +421,16 @@ mod tests {
             ("Bibliography", "[1] SMITH A. The wealth of nations[M]."),
             ("Bibliography", "[2] 王晓明. 分工[J]."),
         ]);
+        let mut by_style = by_style;
+        let mut cell = para(4, "Bibliography", "RMSE");
+        cell.in_table = true;
+        by_style.paragraphs.push(cell);
         let r = run(&by_style, Kind::ReferencesCount, Some(15.0), None);
-        assert_eq!((r.value.as_str(), r.ok), ("2 条", Some(false)));
+        assert_eq!(
+            (r.value.as_str(), r.ok),
+            ("2 条", Some(false)),
+            "表格里的格子不算"
+        );
         assert!(r.detail.contains("外文 1 条（50%）"), "{}", r.detail);
         let by_title = outline(&[
             ("Normal", "参考文献"),
@@ -391,6 +443,20 @@ mod tests {
         assert_eq!(
             run(&by_title, Kind::ReferencesCount, Some(2.0), None).ok,
             Some(true)
+        );
+    }
+
+    #[test]
+    fn total_words_skip_text_boxes() {
+        let mut o = outline(&[("Normal", "政治效能感"), ("Normal", "has two parts")]);
+        let mut boxed = para(3, "Normal", "文本框里的字");
+        boxed.in_textbox = true;
+        o.paragraphs.push(boxed);
+        let t = run(&o, Kind::WordCount, Some(5.0), None);
+        assert_eq!((t.value.as_str(), t.ok), ("8 字", Some(true)));
+        assert_eq!(
+            run(&outline(&[("Normal", " ")]), Kind::WordCount, None, None).ok,
+            None
         );
     }
 

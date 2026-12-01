@@ -78,7 +78,7 @@ pub struct Problem {
     pub detail: String,
 }
 
-fn parse(s: &str) -> Result<Document<'_>> {
+pub(crate) fn parse(s: &str) -> Result<Document<'_>> {
     Document::parse_with_options(
         s,
         ParsingOptions {
@@ -358,14 +358,14 @@ struct StyleInfo<'a> {
     node: Node<'a, 'a>,
 }
 
-struct Styles<'a> {
+pub(crate) struct Styles<'a> {
     by_id: BTreeMap<String, StyleInfo<'a>>,
     defaults_rpr: Option<Node<'a, 'a>>,
     defaults_ppr: Option<Node<'a, 'a>>,
 }
 
 impl<'a> Styles<'a> {
-    fn new(doc: &'a Document<'a>) -> Self {
+    pub(crate) fn new(doc: &'a Document<'a>) -> Self {
         let mut by_id = BTreeMap::new();
         for s in doc.descendants().filter(|n| is(n, NS_W, "style")) {
             let id = wattr(&s, "styleId").unwrap_or("").to_string();
@@ -437,7 +437,13 @@ impl<'a> Styles<'a> {
     }
 }
 
-fn check_style(styles: &Styles, label: &str, id: &str, ts: &TextStyle, out: &mut Vec<Check>) {
+pub(crate) fn check_style(
+    styles: &Styles,
+    label: &str,
+    id: &str,
+    ts: &TextStyle,
+    out: &mut Vec<Check>,
+) {
     let mut add = |what: &str, ok: bool, detail: String| {
         out.push(Check {
             item: format!("{label}：{what}"),
@@ -498,6 +504,13 @@ fn check_style(styles: &Styles, label: &str, id: &str, ts: &TextStyle, out: &mut
             .map(|n| !matches!(wattr(&n, "val"), Some("0") | Some("false")))
             .unwrap_or(false);
         add("加粗", got == b, format!("期望 {b}，实际 {got}"));
+    }
+    if let Some(i) = ts.italic {
+        let got = styles
+            .resolve(id, "rPr", "i")
+            .map(|n| !matches!(wattr(&n, "val"), Some("0") | Some("false")))
+            .unwrap_or(false);
+        add("斜体", got == i, format!("期望 {i}，实际 {got}"));
     }
     if let Some(a) = &ts.align {
         let got = styles

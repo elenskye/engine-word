@@ -24,7 +24,7 @@
 
 ## 1. 工具清单草案
 
-照 engine-core §1 的字段，一个工具一份 `tools/<名字>.json`。前五个已定（见 `docs/toolkit.md`、`decisions/0004`；读的三个都收 .doc、.rtf、.odt 和 Pages），后面的是草案，在它那一版的 Phase 里写定。所有工具都是本机的：`cost` 是 `local`，`confirm` 是 `never`。改文件的工具只交回新文件的字节（`writes: new_bytes`），写回原处还是另存由 App 定，所以不用确认。
+照 engine-core §1 的字段，一个工具一份 `tools/<名字>.json`。前八个已定（v0.4 的三个见 `decisions/0010`；见 `docs/toolkit.md`、`decisions/0004`；读的三个都收 .doc、.rtf、.odt 和 Pages），后面的是草案，在它那一版的 Phase 里写定。所有工具都是本机的：`cost` 是 `local`，`confirm` 是 `never`。改文件的工具只交回新文件的字节（`writes: new_bytes`），写回原处还是另存由 App 定，所以不用确认。
 
 | 工具 | 版本 | 做什么 | 主要参数 | 结果 | 影响 |
 | --- | --- | --- | --- | --- | --- |
@@ -33,8 +33,8 @@
 | `word_find` | v0.2 | 找一个词或一句话 | `file`、`query`、`parts`、`paras`（段落范围）、`max_hits`、`context` | 每处：段落编号、所在容器、段内位置、前后文 | 只读 |
 | `word_create` | v0.3 | 中性文档或 Markdown → 新的 .docx | `doc`（§3 的 JSON）或 `markdown`（+ `sources`）、`title`、`look`、`template`、`name` | 新文件的字节 + 段数、页面设置 | 新字节 |
 | `word_edit` | v0.3 | 润色写回：给几段的新文字，只改不同的字；正文、表格格子、脚注尾注、页眉页脚都能改，带引文的段改引文以外的字 | `file`、`edits`（每项：`in`（默认正文；`footnote`、`endnote`、`header`、`footer`）、`para`、`starts_with`、`text`；空文字 = 删段，空行 = 在后面加段） | 新文件的字节 + 改了哪几段、拒绝了哪几处和原因、核对结果 | 新字节 |
-| `word_check` | v0.4 | 只检查不改：中文摘要字数、关键词个数、参考文献条数和外文占比、图表是否按章编号（Pith 的四项），全文字数（Word 的算法） | `file`、`items` | 每项的结果，找不到就说找不到 | 只读 |
-| `word_style` | v0.4 | 改样式和页面：某个样式的字体、字号、粗斜、行距、段前段后、缩进、对齐；页边距、纸张、方向。只改样式，不对点名的段直接改格式（`decisions/0009`） | `file`、`styles`、`page` | 新文件的字节 + 改了什么 | 新字节 |
+| `word_check` | v0.4 | 只检查不改：中文摘要字数、关键词个数、参考文献条数和外文占比（表格里的格子不算）、图表是否按章编号（Pith 的四项），全文字数（Word 的算法，正文和表格） | `file`、`items`（`kind`、`min`、`max`） | 每项的结果，找不到就说找不到 | 只读 |
+| `word_style` | v0.4 | 改样式和页面：某个样式的字体、字号、粗斜、行距、段前段后、缩进、对齐；页边距、纸张、方向。只改样式，不对点名的段直接改格式（`decisions/0009`） | `file`、`styles`（`style` 加 `spec` 的段落样子，多了 `italic`）、`page`（纸张 A4/A3/A5/B5/Letter/Legal、方向、边距） | 新文件的字节 + 改了什么 + 核对；核对不过不交文件 | 新字节 |
 | `word_format` | v0.4 | 按规范排版（含结构类：分区、页眉页码、奇数页起、三线表、脚注编号；v0.4 另补目录、公式编号、四线表、表注、脚注分隔线） | `file`、`spec`、`plan` | 新文件的字节 + 中文报告（改了什么、没处理什么、核对结果）；核对不过不交文件 | 新字节 |
 | `word_comment` | v0.5 | 列出批注（批在哪一段哪几个字）；在某段某几个字上加批注 | `file`、`add`（`para`、`starts_with`、`range`、`text`、`author`） | 批注列表，或新文件的字节 | 只读 / 新字节 |
 | `word_table` | v0.5 | 表格增删行列 | `file`、`table`、`insert_rows`、`delete_rows`、`insert_cols`、`delete_cols` | 新文件的字节 | 新字节 |
@@ -78,7 +78,8 @@
 - `Error` 加了 `BadRange`、`Cancelled` 和 `hint()`、`retry()`；`Format` 能序列化（`docx`、`pages`……）、有 `label()`。
 - `tools::{toolkit, manifest, call}`，命令行 `src/bin/engine-word.rs`。
 - v0.3：`neutral`（`Doc`、`from_markdown`，§3）、`create::docx`（§3）、`edit::{apply, Edit, In, Edited, Changed, Rejected}`（§5）；`read::Para` 加 `key`、`locked`；`Error` 加 `BadDoc`、`VerifyFailed`、`ParaMismatch`、`NotEditable`；`read::HeaderKind` 能反序列化、默认 `Default`。
-- v0.4：`spec::Spec`（和它的各个部分、`same_font`、`cm_to_twips`）、`format::{apply, apply_with_plan, Report}`、`structure::{apply, StructReport, Zone}`、`verify::{check_spec, check_spec_with_plan, check_protected, check_own_indents, check_page_breaks, verify_all, Check}`、`verify_structure::{compare, check}`、`checks::{run, word_count, Kind, Outcome}`、`report::markdown` 照 Pith 原样搬（Phase 2、3），名字、JSON 字段、报告的写法都不改，Pith 接入时只换路径；排出的文件和 docx-engine 逐字节一样。`Error::BadSpec` 的说法改成「排版规范或计划有误：…」（规范和计划都用它）。
+- v0.4 Phase 4：`format::run(&Document, &Spec, &Plan) -> Formatted { bytes: Option<…>, report, problems, checks, markdown }`（保真不过 `bytes` 是 `None`，报告照有）；`style::{apply, StyleSet, PageSet, Styled, StyleDone, PAPERS}`；`checks::Kind::WordCount`；`spec::TextStyle` 加 `italic`（可选，不写时序列化不出现）和 `validate`、`is_empty`。规范、计划的 JSON Schema 在 `tools/schemas/format-spec.json`、`format-plan.json`（`tests/schemas.rs` 核对和代码一一对应）。
+- v0.4：`spec::Spec`（和它的各个部分、`same_font`、`cm_to_twips`）、`format::{apply, apply_with_plan, Report}`、`structure::{apply, StructReport, Zone}`、`verify::{check_spec, check_spec_with_plan, check_protected, check_own_indents, check_page_breaks, verify_all, Check}`、`verify_structure::{compare, check}`、`checks::{run, word_count, Kind, Outcome}`、`report::markdown` 照 Pith 原样搬（Phase 2、3），名字、JSON 字段、报告的写法都不改，Pith 接入时只换路径；排出的文件和 docx-engine 逐字节一样。`Error::BadSpec` 的说法改成「排版设置有误：…」（规范、计划、`word_style` 的样式都用它）。
 
 ```rust
 let doc = Document::open(&bytes)?;          // NotDocx / Damaged / Locked 分开报（已做）

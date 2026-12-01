@@ -290,7 +290,7 @@ fn order_violations(pkg: &Package) -> BTreeMap<&'static str, usize> {
 }
 
 /// 排版后子元素顺序不对的元素比排版前多了：是排版器写错了位置（原文档里本来就有的不算）
-fn order_problems(before: &Package, after: &Package) -> Vec<Problem> {
+pub(crate) fn order_problems(before: &Package, after: &Package) -> Vec<Problem> {
     let (b, a) = (order_violations(before), order_violations(after));
     a.iter()
         .filter(|(k, n)| **n > b.get(*k).copied().unwrap_or(0))

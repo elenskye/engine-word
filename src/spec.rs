@@ -13,6 +13,9 @@ pub struct TextStyle {
     pub font_east_asia: Option<String>,
     pub size_pt: Option<f64>,
     pub bold: Option<bool>,
+    /// 斜体（v0.4 新加；不写时序列化也不出现，和 Pith 存下的规范一样）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
     pub color: Option<String>,
     /// both | center | left | right
     pub align: Option<String>,
@@ -343,18 +346,7 @@ impl Spec {
             }
         }
         for ts in spec.text_styles() {
-            if let Some(a) = ts.align.as_deref()
-                && !matches!(a, "both" | "center" | "left" | "right")
-            {
-                return Err(Error::BadSpec(format!(
-                    "对齐方式只能是 both / center / left / right，收到 {a}"
-                )));
-            }
-            if ts.line_spacing.is_some() && ts.line_spacing_exact_pt.is_some() {
-                return Err(Error::BadSpec(
-                    "line_spacing 与 line_spacing_exact_pt 只能写一个".into(),
-                ));
-            }
+            ts.validate()?;
         }
         let st = &spec.structure;
         if let Some(p) = &st.page_numbers {
@@ -393,6 +385,30 @@ impl Spec {
             ));
         }
         Ok(())
+    }
+}
+
+impl TextStyle {
+    /// 对齐方式的取值、两种行距只写一个（规范和 `word_style` 共用）
+    pub fn validate(&self) -> Result<()> {
+        if let Some(a) = self.align.as_deref()
+            && !matches!(a, "both" | "center" | "left" | "right")
+        {
+            return Err(Error::BadSpec(format!(
+                "对齐方式只能是 both / center / left / right，收到 {a}"
+            )));
+        }
+        if self.line_spacing.is_some() && self.line_spacing_exact_pt.is_some() {
+            return Err(Error::BadSpec(
+                "line_spacing 与 line_spacing_exact_pt 只能写一个".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// 什么都没写
+    pub fn is_empty(&self) -> bool {
+        *self == TextStyle::default()
     }
 }
 

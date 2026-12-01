@@ -1,6 +1,6 @@
 # ROADMAP
 
-现在：**v0.4.0「排版与样式」在做**：Phase 1–3 完成（2026-12-01），站主说 Phase 3、4 一起做，Phase 4 在做。v0.3.0「生成与润色」已发（tag `v0.3.0`）。
+现在：**v0.4.0「排版与样式」在做**：Phase 1–4 完成（2026-12-01），等站主说「进入下一期」开 Phase 5。v0.3.0「生成与润色」已发（tag `v0.3.0`）。
 
 - **先做完引擎，再接 App**（站主 2026-11-30 定，`docs/decisions/0005`，总仓库 `0016`）：功能都在 v0.3–v0.5 做完，v0.6 接 Pith、v0.7 接 Pomelo；接入时引擎只补接口、修 Bug，不加新功能。
 - **分工**：本机 Claude 直接写（不经 Codex），**每期做完就停**：检查通过、commit、写 `HANDOFF.md`，等站主说「进入下一期」（`docs/decisions/0006`）。
@@ -13,7 +13,7 @@
 | v0.1.0 | 计划、设计稿、骨架 | engine-word | 完成（没打 tag） |
 | v0.2.0 | **底子与读**：包和 XML 原字节保留；读段落、样式、表格、脚注、分节，按编号给模型；结构摘要；独立核对；`word_find`；.doc 等旧格式只读文字；工具包和命令行 | engine-word | 完成（tag `v0.2.0`） |
 | v0.3.0 | **生成与润色**：中性文档 → .docx（Pith 报告、Pomelo 回复、见字如面三处合一）；Markdown → 中性文档；润色写回（只改不同的字，直接改、不写修订；正文、表格、脚注尾注、页眉页脚，引文外的字也能改）；读和找的每段带稳定编号 | engine-word | 完成（tag `v0.3.0`） |
-| v0.4.0 | **排版与样式**：按规范排版和结构类排版、结构核对、只检查的项（从 Pith 搬，好让 Pith 接入时一次换掉 docx-engine 的通用部分），再补 Pith 做不了的目录、公式编号、四线表、表注、脚注分隔线；改样式和页面 | engine-word | **在做**：Phase 1–3 完成 |
+| v0.4.0 | **排版与样式**：按规范排版和结构类排版、结构核对、只检查的项（从 Pith 搬，好让 Pith 接入时一次换掉 docx-engine 的通用部分），再补 Pith 做不了的目录、公式编号、四线表、表注、脚注分隔线；改样式和页面 | engine-word | **在做**：Phase 1–4 完成 |
 | v0.5.0 | **批注、表格、图片、公式、页图**（原 v0.6）：批注（读你写的、留新的）、表格增删行列、图片替换插入、公式读成 LaTeX、页图（借 Word 导出 PDF，再交 engine-pdf 画；没装 Office 退回第一页缩略图）。做完引擎的功能就齐了 | engine-word | 大纲 |
 | v0.6.0 | **接 Pith**（原 v0.5）：docx-engine 的通用部分换成引擎，排出的文件逐字节对出不变；插件和引文改用引擎的 `package`、`xml`；Pith `CLAUDE.md` 规则 4 改成「润色直接改、不给前后对比」 | Pith 为主，引擎只补接口、修 Bug | 大纲 |
 | v0.7.0 | **接 Pomelo**：`youzi/word.rs`、`modules/articles/docx.rs`、`youzi/office.rs` 读 .doc | Pomelo 为主，引擎只补接口、修 Bug | 大纲 |
@@ -38,7 +38,7 @@
 | 7 收尾 | 真实副本全量核对：读、写回、润色照旧；所有规范和计划在真实论文上排一遍（带新补五样的规范另写一份），保真全过、规范核对全符合，Word 打得开。README、`CHANGELOG.md`（接口、工具清单、规范和计划新加的字段、App 升级要改什么）、`docs/toolkit.md`、设计稿、`HANDOFF.md` | `./scripts/check.sh` 过；真实副本全部通过；打 tag `v0.4.0`，跑 `clean.sh --release` |
 
 - Phase 2、3 是原样搬，可以一起做；5、6 也可以一起做（站主说了算）。站主 2026-12-01 说 1、2 一起做。
-- 进度：Phase 1 完成：样本的对照 `tests/fixtures/baseline/v0.4/`（10 个用例，`cases.json`），真实副本的 `local/baseline/v0.4/format/`（10 个用例，`local/real-thesis/format-cases.json`）；Pith 的四份测试在 `tests/pith/` 待搬。Phase 2 完成：`spec`、`format`、`checks`、`report`、`verify` 核对规范的一半搬进来；只有格式的规范在样本（7 个用例，`tests/format_baseline.rs`）和真实副本（4 个用例，`tests/real.rs` 的 `real_format`）上排出的文件、报告、核对结果和对照逐字节一样；带结构类要求的 9 个用例报 `Unsupported`，Phase 3 再比。Pith 的 format、plan、w5_layout 测试（`w5_layout` 只测格式排版，提前到这一期）和 outline 里靠排版器的三个测试照样过。Phase 3 完成：`structure`、`verify_structure` 搬全，样本 10 个、真实副本 10 个用例（含带结构类的三份规范）排出的文件、报告、核对结果都和对照逐字节一样，保真全过、规范核对全符合；Pith 的 structure 测试照样过；13 份排好的文件 Word 都打得开、导得出 PDF；排好的终稿借 Zotero 插件的 Refresh 重写引文和参考文献表后，参考文献还是 Times New Roman / 宋体（不变 Aptos）。
+- 进度：Phase 1 完成：样本的对照 `tests/fixtures/baseline/v0.4/`（10 个用例，`cases.json`），真实副本的 `local/baseline/v0.4/format/`（10 个用例，`local/real-thesis/format-cases.json`）；Pith 的四份测试在 `tests/pith/` 待搬。Phase 2 完成：`spec`、`format`、`checks`、`report`、`verify` 核对规范的一半搬进来；只有格式的规范在样本（7 个用例，`tests/format_baseline.rs`）和真实副本（4 个用例，`tests/real.rs` 的 `real_format`）上排出的文件、报告、核对结果和对照逐字节一样；带结构类要求的 9 个用例报 `Unsupported`，Phase 3 再比。Pith 的 format、plan、w5_layout 测试（`w5_layout` 只测格式排版，提前到这一期）和 outline 里靠排版器的三个测试照样过。Phase 3 完成：`structure`、`verify_structure` 搬全，样本 10 个、真实副本 10 个用例（含带结构类的三份规范）排出的文件、报告、核对结果都和对照逐字节一样，保真全过、规范核对全符合；Pith 的 structure 测试照样过；13 份排好的文件 Word 都打得开、导得出 PDF；排好的终稿借 Zotero 插件的 Refresh 重写引文和参考文献表后，参考文献还是 Times New Roman / 宋体（不变 Aptos）。Phase 4 完成：`word_format`、`word_check`、`word_style` 三个工具（`decisions/0010`），规范、计划的 JSON Schema（`tools/schemas/`，`tests/schemas.rs` 核对和代码一一对应）；清单过 engine-core 的自检、例子全跑过；真实副本上 `word_format` 排十次都和 Pith 逐字节一样，`word_check` 五项都数得出（全文字数和 Word 差 5、4 个），`word_style` 每份论文三组读回来文字一字不差、Word 打得开；站主定参考文献条数修 Bug（表格里的格子不算）。
 - 这一版不做：挪段落（论文各部分的顺序、表注挪到表格后面）；算页码（交给 Word）；批注、表格增删行列、图片、公式读成 LaTeX、页图（v0.5）。
 - `outline` 的标题树照旧只认正文里的标题（和 docx-engine 一样，排版的计划、预览靠它的编号）。
 - v0.6 接 Pith 时 Pith 那边要跟着改：要求清单的提炼学会新补的五样设置，计划页加目录位置、不排编号的公式、合计行（App 的活，引擎不加功能）。

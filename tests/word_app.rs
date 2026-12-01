@@ -440,3 +440,41 @@ fn word_opens_formatted_files() {
     let keep = root.join("local/runs/v0.4.0/word-check");
     assert_eq!(through_slots(&files, &keep), 0);
 }
+
+/// `word_style` 改好的文件（v0.4.0 Phase 4）：样本按 `format_cases::style_runs` 改三份；`tests/real.rs` 的
+/// `real_tools` 跑过的话再加 `local/runs/v0.4.0/word-style/` 里真实论文改好的六份。Word 打得开、导得出 PDF
+/// （PDF 在 `local/runs/v0.4.0/word-check/style/`）
+///
+///   cargo test --features samples --test word_app word_opens_styled -- --ignored --nocapture
+#[test]
+#[ignore = "要本机装的 Word；用已经授权过的五个路径"]
+fn word_opens_styled_files() {
+    use engine_word::style::{self, PageSet, StyleSet};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let thesis = Document::open(&samples::build_thesis_like().write().unwrap()).unwrap();
+    let mut files: Vec<(String, Vec<u8>)> = format_cases::style_runs()
+        .into_iter()
+        .map(|(name, args)| {
+            let styles: Vec<StyleSet> =
+                serde_json::from_value(args["styles"].clone()).unwrap_or_default();
+            let page: Option<PageSet> = serde_json::from_value(args["page"].clone()).ok();
+            let out = style::apply(&thesis, &styles, page.as_ref()).unwrap();
+            (format!("thesis-like-{name}"), out.bytes)
+        })
+        .collect();
+    let real = root.join("local/runs/v0.4.0/word-style");
+    if let Ok(list) = std::fs::read_dir(&real) {
+        let mut paths: Vec<PathBuf> = list
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "docx"))
+            .collect();
+        paths.sort();
+        for p in paths {
+            let name = p.file_stem().unwrap().to_string_lossy().to_string();
+            files.push((name, std::fs::read(&p).unwrap()));
+        }
+    }
+    let keep = root.join("local/runs/v0.4.0/word-check/style");
+    assert_eq!(through_slots(&files, &keep), 0);
+}

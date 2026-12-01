@@ -229,6 +229,6 @@ fn bad_plans_are_bad_spec() {
         let e = Plan::from_json(bad).unwrap_err();
         assert!(matches!(e, Error::BadSpec(_)), "{e:?}");
         assert_eq!(e.kind(), "bad_spec");
-        assert!(e.to_string().starts_with("排版规范或计划有误："), "{e}");
+        assert!(e.to_string().starts_with("排版设置有误："), "{e}");
     }
 }

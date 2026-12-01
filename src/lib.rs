@@ -13,7 +13,8 @@
 //! - `legacy`：.doc、.rtf、.odt、Pages 只读文字（借 macOS 的 textutil 和 Pages）；`legacy::open` 认格式后打开
 //! - `spec`、`plan`（v0.4）：排版规范（学校要求，可序列化）和这一份文档的排版计划（样式映射、按文字认的题注、受保护的分节、分区）
 //! - `format`（v0.4）：按规范和计划排版，只改格式不改文字；`structure`：结构类排版（页眉、页码、三线表……，Phase 3 搬）
-//! - `checks`（v0.4）：只检查不改的项（摘要字数、关键词个数、参考文献条数、图表按章编号）；`report`：排版报告（中文 Markdown）
+//! - `style`（v0.4）：改样式和页面（`word_style`），冲突的直接格式照 `format` 的规矩清掉，写出前核对
+//! - `checks`（v0.4）：只检查不改的项（摘要字数、关键词个数、参考文献条数、图表按章编号、全文字数）；`report`：排版报告（中文 Markdown）
 //! - `package`：.docx 的 OPC 压缩包，没改的部件按原压缩字节复制
 //! - `xml`：可编辑的 XML 树，没改的标签和文字按原字节写回
 //! - `samples`（feature `samples`）：代码生成的样本文档
@@ -36,6 +37,7 @@ pub mod report;
 pub mod samples;
 pub mod spec;
 pub mod structure;
+pub mod style;
 pub mod tools;
 pub mod verify;
 pub mod verify_structure;

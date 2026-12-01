@@ -18,6 +18,12 @@
 //! 保真问题、规范核对、只检查的项都一样（带结构类要求的 Phase 3 起）。
 //!
 //!   ENGINE_WORD_REAL=local cargo test --test real real_format -- --ignored --nocapture
+//!
+//! 三个工具（v0.4 Phase 4，`real_tools`）：`word_format` 照 `format-cases.json` 排十次，交回的文件和对照逐字节一样；
+//! `word_check` 五项都数得出；`word_style` 每份论文跑三组（`format_cases::style_runs`），读回来文字一字不差、
+//! 段落数不变。改好的文件存到 `local/runs/v0.4.0/word-style/`，给 `tests/word_app.rs` 拿去让 Word 打开。
+//!
+//!   ENGINE_WORD_REAL=local cargo test --test real real_tools -- --ignored --nocapture
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -482,4 +488,124 @@ fn real_format() {
     }
     assert!(t.problems.is_empty());
     assert_eq!(t.same.len(), 10, "{:?}", t.same);
+}
+
+#[test]
+#[ignore = "真实副本只在本机：ENGINE_WORD_REAL=<目录>"]
+fn real_tools() {
+    use engine_core::call::AttachmentContent;
+    use engine_core::cli::LocalHost;
+    let Some(root) = std::env::var_os("ENGINE_WORD_REAL").map(PathBuf::from) else {
+        panic!("先设 ENGINE_WORD_REAL=<放真实副本的目录>");
+    };
+    let baseline = std::env::var_os("ENGINE_WORD_BASELINE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("baseline"));
+    let host = LocalHost { yes: false };
+    let cancel = Cancel::new();
+    let call = |name: &str, args: &Value| engine_word::tools::call(name, args, &host.ctx(&cancel));
+    let bytes_of = |out: &engine_core::call::Output| match &out.attachments[0].content {
+        AttachmentContent::Bytes(b) => b.clone(),
+        _ => panic!("附件应是字节"),
+    };
+    let thesis = root.join("real-thesis");
+    let cases: Value =
+        serde_json::from_slice(&std::fs::read(thesis.join("format-cases.json")).unwrap()).unwrap();
+    let mut failed = Vec::new();
+    // word_format：和 Pith 的对照逐字节一样
+    for c in cases["cases"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap();
+        let text = |k: &str| -> Value {
+            c[k].as_str().map_or(Value::Null, |f| {
+                serde_json::from_slice(&std::fs::read(thesis.join(f)).unwrap()).unwrap()
+            })
+        };
+        let file = thesis.join(c["file"].as_str().unwrap());
+        let args = serde_json::json!({ "file": file.to_string_lossy(), "spec": text("spec"), "plan": text("plan") });
+        match call("word_format", &args) {
+            Ok(out) => {
+                let want =
+                    std::fs::read(baseline.join(format!("v0.4/format/{name}.docx"))).unwrap();
+                if bytes_of(&out) == want && out.data["failed"] == 0 {
+                    println!("✓ word_format {name}：和 Pith 逐字节一样，规范核对全符合");
+                } else {
+                    failed.push(format!(
+                        "word_format {name}：和对照不一样或有不符合的项（{}）",
+                        out.data["failed"]
+                    ));
+                }
+            }
+            Err(e) => failed.push(format!("word_format {name}：{e:?}")),
+        }
+    }
+    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("local/runs/v0.4.0/word-style");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    for (stem, short) in [("毕业论文_终稿", "final"), ("毕业论文_完整稿_1.0", "draft")]
+    {
+        let file = thesis.join(format!("src/{stem}.docx"));
+        let path = file.to_string_lossy().to_string();
+        // word_check：五项
+        match call("word_check", &serde_json::json!({ "file": path })) {
+            Ok(out) => {
+                let items = out.data["items"].as_array().unwrap();
+                let shown: Vec<String> = items
+                    .iter()
+                    .map(|i| {
+                        format!(
+                            "{} {}",
+                            i["label"].as_str().unwrap(),
+                            i["value"].as_str().unwrap()
+                        )
+                    })
+                    .collect();
+                if items.iter().any(|i| i["ok"].is_null()) {
+                    failed.push(format!(
+                        "word_check {short}：有没数出来的：{}",
+                        shown.join("、")
+                    ));
+                } else {
+                    println!("✓ word_check {short}：{}", shown.join("、"));
+                }
+            }
+            Err(e) => failed.push(format!("word_check {short}：{e:?}")),
+        }
+        // word_style：几组，读回来文字一字不差
+        let before = Document::open(&std::fs::read(&file).unwrap()).unwrap();
+        let (text0, paras0) = (
+            before.text().unwrap(),
+            before.outline().unwrap().paragraphs.len(),
+        );
+        for (run, args) in format_cases::style_runs() {
+            let mut args = args.clone();
+            args["file"] = Value::String(path.clone());
+            match call("word_style", &args) {
+                Ok(out) => {
+                    let bytes = bytes_of(&out);
+                    let after = Document::open(&bytes).unwrap();
+                    let same = after.text().unwrap() == text0
+                        && after.outline().unwrap().paragraphs.len() == paras0;
+                    if same {
+                        std::fs::write(out_dir.join(format!("{short}-{run}.docx")), &bytes)
+                            .unwrap();
+                        println!(
+                            "✓ word_style {short} {run}：{} 项核对都生效，清掉 run {} 处、段落 {} 处，页面 {} 节",
+                            out.data["checks"].as_array().unwrap().len(),
+                            out.data["runs_cleaned"],
+                            out.data["paragraphs_cleaned"],
+                            out.data["sections"]
+                        );
+                    } else {
+                        failed.push(format!(
+                            "word_style {short} {run}：读回来的文字或段落数变了"
+                        ));
+                    }
+                }
+                Err(e) => failed.push(format!("word_style {short} {run}：{e:?}")),
+            }
+        }
+    }
+    for f in &failed {
+        println!("✗ {f}");
+    }
+    assert!(failed.is_empty());
 }

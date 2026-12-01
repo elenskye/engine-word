@@ -1,10 +1,10 @@
 # 工具包的接线说明
 
-> v0.3.0：钉 engine-core `v0.5.0`；读的三个工具加改文件的 `word_create`、`word_edit`，段落带 `key`。格式和骨架是 engine-core 的（`ToolSpec`、`Toolkit`、`Ctx`、`Output`、覆盖和导出、命令行），清单在 `tools/*.json`，实现在 `src/tools.rs`。取舍见 `docs/decisions/0004`。
+> v0.3.0：钉 engine-core `v0.5.0`；读的三个工具加改文件的 `word_create`、`word_edit`，段落带 `key`。v0.4（在做）：加 `word_format`、`word_check`、`word_style`。格式和骨架是 engine-core 的（`ToolSpec`、`Toolkit`、`Ctx`、`Output`、覆盖和导出、命令行），清单在 `tools/*.json`，实现在 `src/tools.rs`。取舍见 `docs/decisions/0004`。
 
 ## 有哪些工具
 
-都是本机、不联网、不花钱：`cost: local`、`confirm: never`。读的三个（`word_read`、`word_outline`、`word_find`）只读（`writes: none`），都收 .docx（.docm、.dotx、.dotm 也行），也收 .doc、.rtf、.odt（只有文字）和 Pages 文稿（借 Pages 导出成 Word 再读）。生成的 `word_create`、润色的 `word_edit` 只交回新文件的字节（`writes: new_bytes`，作附件），不写任何文件（也不改原文件），写回原处还是另存由 App 定，所以也不用确认；`word_edit` 只收 .docx（.docm、.dotx、.dotm 也行，交回的文件同一种）。
+都是本机、不联网、不花钱：`cost: local`、`confirm: never`。读的三个（`word_read`、`word_outline`、`word_find`）只读（`writes: none`），都收 .docx（.docm、.dotx、.dotm 也行），也收 .doc、.rtf、.odt（只有文字）和 Pages 文稿（借 Pages 导出成 Word 再读）。生成的 `word_create`、润色的 `word_edit`、排版的 `word_format`、改样式的 `word_style` 只交回新文件的字节（`writes: new_bytes`，作附件），不写任何文件（也不改原文件），写回原处还是另存由 App 定，所以也不用确认；`word_edit`、`word_format`、`word_style`、`word_check` 只收 .docx（.docm、.dotx、.dotm 也行，交回的文件同一种）。`word_check` 只读。
 
 | 工具 | 做什么 | 参数 | 结果 |
 | --- | --- | --- | --- |
@@ -12,6 +12,9 @@
 | `word_outline` | 结构：标题树（带段落编号）、分节、表格、图片、公式、脚注、批注、页眉页脚的个数、样式用量 | `file`；`depth`（标题列到几级，默认 3，1–9） | `data`：`format`、`paragraphs`、`chars`、`headings`（`para`、`level`、`text`、`style`）、`headings_total`、`sections`（`index`、`first`、`last`、`paper`……）、`tables`、`styles`、`figures`、`math`、`footnotes`、`endnotes`、`comments`、`headers`、`pages_hint` |
 | `word_create` | 把 Markdown 或中性文档写成新的 .docx：真样式、真编号、真目录；样子默认素净，可以交 `look` 或模板；写出前读回来核对 | `markdown`（加 `sources`：文末「出处」的几条）或 `doc`（中性文档 JSON，`tools/schemas/neutral-doc.json`）二选一；`title`；`look`；`template`（模板 .docx 的路径）；`name`（文件名，默认用标题或第一个标题段） | 附件：新文件（`filename` 是 `name`，`application/vnd.openxmlformats-officedocument.wordprocessingml.document`）；`text`：一句话（段数、标题、列表、表格、图、脚注各几个，页面）；`data`：`name`、`bytes`、`paragraphs`、`headings`、`lists`、`tables`、`pictures`、`footnotes`、`page` |
 | `word_edit` | 润色写回：几段改成新的文字，只改不同的字，别的原样；正文段能改标题、列表、加段、删段，表格格子、脚注尾注、页眉页脚只改字和粗斜下划线；引文、段内的域、内容控件里的字不能动（碰到的那一处不改）；不行的那几处不改、列出原因，别的照改；写出前读回核对 | `file`；`edits`（每项 `para`、`starts_with`、`text`；`in`：`body` 默认、`footnote`、`endnote`、`header`、`footer`；脚注 `note`（第几条）或 `id`；页眉页脚 `section`（默认 1）、`kind`（`default` 默认、`first`、`even`））；`name`（默认和原文件同名） | 附件：改好的新文件；`text`：改了哪几段、加了删了几段、没改的几处和原因、核对过了；`data`：`name`、`bytes`、`changed`（`edit`、`label`、`in`、`para`、`added`、`deleted`、`partial`）、`rejected`（`edit`、`label`、`in`、`para`、`kind`、`why`）、`parts`。一处都没改成时报错（种类是第一处的：`para_mismatch`、`not_editable`、`bad_range`），`message` 列出每一处；交来的文字和原文一样时不交文件、不报错 |
+| `word_format`（v0.4） | 按规范排版：页面、各类段落的样式（改样式、清冲突的直接格式）、结构类（分区、页眉、页码、正文从奇数页起、三线表、脚注编号、标题紧跟）；排完用另一个解析器核对，保真不过不交文件；和 Pith docx-engine 逐字节一样 | `file`；`spec`（规范，`tools/schemas/format-spec.json`）；`plan`（这一份文档的计划，`tools/schemas/format-plan.json`，可选）；`name`（默认和原文件同名） | 附件：排好的新文件；`text`：中文报告（Markdown：结论、改动、结构、没处理的、提示、规范核对表），后面一句「域的页码要在 Word 里更新」；`data`：`name`、`bytes`、`report`（`format::Report` 的 JSON，`structure` 是 `StructReport`）、`checks`（`item`、`ok`、`detail`）、`failed`（不符合的项数）。保真核对不过报 `verify_failed`，`message` 列前十处问题；规范、计划写得不对或计划的段落对不上报 `bad_spec` |
+| `word_check`（v0.4） | 只检查不改：中文摘要字数、关键词个数、参考文献条数和外文占比、图表是否按章编号、全文字数（Word「字数」的算法；正文和表格，不含文本框、脚注、页眉页脚；和 Word 自己的数可能差几个字） | `file`；`items`（每项 `kind`：`abstract_zh_chars`、`keywords_count`、`references_count`、`caption_by_chapter`、`word_count`，可加 `min`、`max`；默认五项全查、不判断范围） | `text`：每项一行（数出来的、✓ / ✗、说明；没给范围的只报数）；`data.items`：`kind`、`label`、`ok`（`true` / `false` / `null` 没找到）、`value`、`detail` |
+| `word_style`（v0.4） | 改样式和页面：样式按内置名、显示名（正文、标题 1、题注……）、别名、ID 找，文档里没有的内置样式新建；用这些样式的段落里冲突的直接格式清掉；页面每一节都改；写出前核对文字一字不差、每一项生效 | `file`；`styles`（每项 `style` 加字体、字号、`bold`、`italic`、`color`、`align`、行距、段前段后、首行缩进、段前分页）；`page`（`paper`：A4、A3、A5、B5、Letter、Legal；`orientation`；`margins_cm`、`header_cm`、`footer_cm`、`gutter_cm`）；`name` | 附件：改好的新文件；`text`：改了哪几个样式（文档里叫什么、几段在用、新建的）、清掉几处、页面几节、核对过了；`data`：`name`、`bytes`、`styles`（`asked`、`name`、`id`、`created`、`paragraphs`）、`sections`、`runs_cleaned`、`paragraphs_cleaned`、`checks`、`parts`。找不到样式报 `bad_spec`（列出文档里有的段落样式） |
 | `word_find` | 找一个词或一句话 | `file`、`query`、`max_hits`（默认 20，0–100）、`context`（默认 40，0–200）、`parts`（同上）、`paras`（正文段落范围，`"35"`、`"10-200"`、`"100-"`，逗号隔开） | engine-core 的 `Found<WordLoc>`：`hits`（`location`、`before`、`matched`、`after`、`how`、`source`）、`total`、`truncated` |
 
 - **段落**（`data.paras` 等里的每一项）：`container`（`{"in":"body"}`、`{"in":"table","table":2,"row":3,"col":1}`、`{"in":"text_box"}`、`{"in":"footnote","id":3}`、`{"in":"endnote","id":1}`、`{"in":"header","section":1,"kind":"default"}`、`{"in":"footer",…}`、`{"in":"comment","id":0}`）、`para`（正文用全文的编号，脚注、页眉、批注里从 1 编）、`key`（段落的稳定编号：engine-core `stable_id` 按这一段的纯文字算，别处改了不变，这一段的字改了就变；正文在一份文件里不重，脚注、尾注、批注、每个页眉页脚部件各算各的；只在 `data` 里，不进给模型的文字）、`label`（「表格 2 第 3 行第 1 格（第 52 段）」「脚注 4」「第 1–2 节页眉」）、`style`、`heading`、`list`、`text`（给模型看的）、`plain`（纯文字）、`fixed`（整段不能改的原因）、`locked`（段里不能动的几处，每项 `kind`（引文、交叉引用、题注编号、超链接、日期、插件的域、域、内容控件）和 `text`（显示的字）；别的字能改）、`keep`（不能整段删的原因）、`has`（段里有的东西）、`copy`（兼容副本，列的时候跳过）、`about`（批注：谁批的、批在哪）、`at`（脚注、批注在正文第几段）。
@@ -32,7 +35,8 @@
 | `automation_denied` | 用户没给 App 控制 Pages 的权限 | 是 |
 | `bad_range`（`word_read`、`word_find`） | 段落编号超出、范围写法不对；`message` 写清一共几段 | 是 |
 | `bad_doc`（`word_create`） | Markdown 或中性文档写得不对：两样都给了、都没给、`doc` / `look` 的写法不对、标题级别、跳转找不到书签、链接不是 http/https/mailto、模板不是 Word 文件……；`message` 写清哪里 | 是 |
-| `verify_failed`（`word_create`、`word_edit`） | 写出的文件读回来对不上，没有交出文件 | 否 |
+| `verify_failed`（`word_create`、`word_edit`、`word_format`、`word_style`） | 写出的文件读回来对不上，没有交出文件 | 否 |
+| `bad_spec`（`word_format`、`word_style`） | 规范、计划、样式写得不对；计划里的段落编号和开头对不上；找不到样式（`message` 列出文档里有的） | 是 |
 | `para_mismatch`（`word_edit`） | 每一处的开头都对不上（文件变了或编号记错了）；`message` 列出每一处现在的开头 | 是 |
 | `not_editable`（`word_edit`） | 要改的都不能改（整段不能改、改到了引文、制表符、换行、格子里加段……）；`message` 列出每一处和原因 | 是 |
 | `bad_range`（`word_edit` 也有） | 没有这一段、这条脚注、这一节的页眉 | 是 |
@@ -83,6 +87,16 @@ cargo run --bin engine-word -- call word_edit '{"file":"论文.docx","edits":[{"
 cargo run --bin engine-word -- call word_create '{"markdown":"# 周报\n\n本周做完了知识库。"}' --out local/tmp
 ```
 
+```bash
+cargo run --bin engine-word -- call word_style '{"file":"论文.docx","styles":[{"style":"正文","font_east_asia":"宋体","size_pt":12}],"page":{"paper":"A4"}}' --out local/tmp
+```
+
+```bash
+cargo run --bin engine-word -- call word_check '{"file":"论文.docx","items":[{"kind":"abstract_zh_chars","min":300,"max":500},{"kind":"word_count","min":15000}]}'
+```
+
+规范、计划长，写成文件再拼进参数（`jq -n --slurpfile spec 规范.json --slurpfile plan 计划.json '{file:"论文.docx",spec:$spec[0],plan:$plan[0]}'`），交给 `call word_format`。
+
 `describe <工具>` 打印整份清单。改文件的工具把新文件作附件交回：加 `--out <目录>` 写进那个目录（重名不覆盖、报错），不加写进系统临时目录里 `engine-cli-` 开头的文件夹；结果的 `attachments` 列出路径。退出码：0 成功；1 工具出错（错误也以 JSON 打出）；2 参数或命令不对。
 
 ## 三家怎么接（接入那一版细化）
@@ -91,7 +105,7 @@ App 都用默认的 feature（`samples` 只给测试用），钉最新的 tag。
 
 | App | 接哪些 | 换掉的 |
 | --- | --- | --- |
-| Pith（v0.6） | 排版 Agent：`word_outline`、`word_find`，以后 `word_check`、`word_format`；读正文：`Document::text`；引文：`package`、`xml`；报告导出：`create::docx`（照 `tests/convert/mod.rs` 的 `from_pith_report` 换） | docx-engine 的通用部分、`research/docx.rs` |
+| Pith（v0.6） | 排版 Agent：`word_outline`、`word_find`；排版用 `format::run`（或 `format::apply_with_plan` + `verify::verify_all` + `report::markdown`，名字和 docx-engine 一样）、只检查的项用 `checks::run`（参考文献条数修过：表格里的格子不算）；给模型的 `word_format`、`word_check`、`word_style` 按需接；读正文：`Document::text`；引文：`package`、`xml`；报告导出：`create::docx`（照 `tests/convert/mod.rs` 的 `from_pith_report` 换） | docx-engine 的通用部分、`research/docx.rs` |
 | Pomelo（v0.7） | 柚子：`word_read`、`word_find`、`word_edit`（换掉 `edit_docx`、`check`：编号按段落、一项表格换成各格的段）、`word_create`（回复的 Markdown 直接交）；见字如面：`create::docx`（块照 `tests/convert/mod.rs` 的 `from_article` 换）；知识库：`legacy::text`（.docx、.doc、Pages 一个入口） | `youzi/word.rs` 的读、`office.rs` 读 .doc |
 | Peck | 先不接（后期） | — |
 

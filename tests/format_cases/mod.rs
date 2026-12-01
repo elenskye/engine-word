@@ -7,6 +7,7 @@
 
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use engine_word::package::Package;
@@ -104,6 +105,8 @@ pub struct Case {
     pub input: Vec<u8>,
     pub spec: Spec,
     pub plan: Plan,
+    /// 引擎修了 Pith 的 Bug、和对照不同的只检查的项：kind → 现在应该数出的值（`cases.json` 的 `differs`）
+    pub differs: BTreeMap<String, String>,
 }
 
 /// 读 `cases` 列的用例和只检查的项。`doc` 按名字生成样本（`sample` 这类）。
@@ -145,11 +148,20 @@ pub fn load(cases: &Path, doc: &dyn Fn(&str) -> Vec<u8>) -> (Vec<Case>, Only) {
             let text = |k: &str| c[k].as_str().map(|f| String::from_utf8(read(f)).unwrap());
             let spec = Spec::from_json(&text("spec").unwrap()).unwrap();
             let plan = text("plan").map_or_else(Plan::default, |p| Plan::from_json(&p).unwrap());
+            let differs = c["differs"]
+                .as_object()
+                .map(|m| {
+                    m.iter()
+                        .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
             Case {
                 name,
                 input,
                 spec,
                 plan,
+                differs,
             }
         })
         .collect();
@@ -177,6 +189,7 @@ pub fn check_all(cases: &Path, baseline: &Path, doc: &dyn Fn(&str) -> Vec<u8>) -
         input,
         spec,
         plan,
+        differs,
     } in all
     {
         let want: Value = serde_json::from_slice(
@@ -205,6 +218,21 @@ pub fn check_all(cases: &Path, baseline: &Path, doc: &dyn Fn(&str) -> Vec<u8>) -
                 parts_differ(&want["output"]["parts"], &got["output"]["parts"])
             ));
         }
+        // 引擎修过的只检查的项：数出的应是 differs 里写的值，说明照引擎的写法；别的照对照比
+        let mut want = want;
+        if let Some(list) = want["only_checks"].as_array_mut() {
+            for item in list {
+                let kind = item["kind"].as_str().unwrap_or_default().to_string();
+                if let Some(now) = differs.get(&kind)
+                    && let Some(ours) = got["only_checks"]
+                        .as_array()
+                        .and_then(|a| a.iter().find(|x| x["kind"] == kind.as_str()))
+                    && ours["value"] == now.as_str()
+                {
+                    *item = ours.clone();
+                }
+            }
+        }
         for k in ["report", "delivered", "problems", "checks", "only_checks"] {
             if got[k] != want[k] {
                 bad(format!(
@@ -223,8 +251,45 @@ pub fn check_all(cases: &Path, baseline: &Path, doc: &dyn Fn(&str) -> Vec<u8>) -
             bad("排出的文件和对照里存的 .docx 不一样".into());
         }
         if tally.problems.len() == before {
-            tally.same.push(name);
+            if differs.is_empty() {
+                tally.same.push(name);
+            } else {
+                let kinds: Vec<&str> = differs.keys().map(String::as_str).collect();
+                tally.same.push(format!(
+                    "{name}（只检查的项 {} 和 Pith 不同：引擎修过）",
+                    kinds.join("、")
+                ));
+            }
         }
     }
     tally
+}
+
+/// `word_style` 在真实论文上跑的几组（v0.4.0 Phase 4）：名字、参数（不含 file）
+pub fn style_runs() -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "body-headings",
+            json!({ "styles": [
+                { "style": "正文", "font_latin": "Times New Roman", "font_east_asia": "宋体", "size_pt": 12, "line_spacing": 1.5, "first_line_indent_chars": 2, "align": "both" },
+                { "style": "标题 1", "font_east_asia": "黑体", "size_pt": 16, "bold": true, "align": "center", "space_before_pt": 24, "space_after_pt": 18 },
+                { "style": "标题 2", "font_east_asia": "黑体", "size_pt": 14, "align": "left" }
+            ] }),
+        ),
+        (
+            "page-landscape",
+            json!({ "page": { "paper": "A4", "orientation": "landscape", "margins_cm": { "top": 2, "bottom": 2, "left": 3, "right": 2 }, "header_cm": 1.2, "footer_cm": 1.2, "gutter_cm": 0 } }),
+        ),
+        (
+            "bib-caption-letter",
+            json!({
+                "styles": [
+                    { "style": "参考文献", "font_latin": "Times New Roman", "font_east_asia": "宋体", "size_pt": 10.5, "line_spacing_exact_pt": 16 },
+                    { "style": "题注", "italic": true, "size_pt": 10.5, "align": "center" },
+                    { "style": "页眉", "size_pt": 9, "color": "404040" }
+                ],
+                "page": { "paper": "Letter", "orientation": "portrait" }
+            }),
+        ),
+    ]
 }

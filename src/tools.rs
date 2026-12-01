@@ -6,7 +6,8 @@
 //!
 //! 读的三个工具都收 .docx，也收 .doc、.rtf、.odt（只有文字）和 Pages 文稿（借 Pages 导出成 Word 再读），
 //! 走 `legacy::open`（`docs/decisions/0004`）。`word_create`（v0.3）把 Markdown 或中性文档写成新的 .docx，
-//! `word_edit`（v0.3）润色写回；两个都把新文件作附件交回，不写任何文件。
+//! `word_edit`（v0.3）润色写回；`word_format`（v0.4）按规范排版，`word_style`（v0.4）改样式和页面；这几个都把新文件
+//! 作附件交回，不写任何文件。`word_check`（v0.4）只检查字数、个数。
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -34,6 +35,9 @@ const MANIFEST: &[&str] = &[
     include_str!("../tools/word_find.json"),
     include_str!("../tools/word_create.json"),
     include_str!("../tools/word_edit.json"),
+    include_str!("../tools/word_format.json"),
+    include_str!("../tools/word_check.json"),
+    include_str!("../tools/word_style.json"),
 ];
 
 /// 新建一份工具包（默认清单）。App 要改说明、默认值、上限、确认方式或关掉某个工具，用 `with_overrides`。
@@ -51,6 +55,9 @@ pub fn toolkit() -> Toolkit<()> {
             ("word_find", Handler::new(word_find)),
             ("word_create", Handler::new(word_create)),
             ("word_edit", Handler::new(word_edit)),
+            ("word_format", Handler::new(word_format)),
+            ("word_check", Handler::new(word_check)),
+            ("word_style", Handler::new(word_style)),
         ],
     )
     .expect("清单和实现一一对应")
@@ -892,6 +899,252 @@ fn word_edit(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<O
         }],
         ..Output::default()
     })
+}
+
+/// 只收 .docx（.docm、.dotx、.dotm 也行）：读文件、打开；旧格式报 `not_docx`，说清只能读文字
+fn open_docx(
+    args: &Value,
+    ctx: &Ctx<'_>,
+    what: &str,
+) -> Result<(crate::Document, String), ToolError> {
+    let file = args["file"].as_str().unwrap_or_default().to_string();
+    let bytes = ctx.files.read(&file)?;
+    ctx.cancel.check()?;
+    let doc = crate::Document::open(&bytes).map_err(|e| match e {
+        Error::NotDocx { .. } => ToolError::new(
+            "not_docx",
+            format!("{e}：只能{what} Word 文件（.docx）"),
+            "请用户在 Word 里另存为 .docx 再试；只读文字的话用 word_read。",
+            false,
+        ),
+        e => tool_error(e),
+    })?;
+    ctx.cancel.check()?;
+    Ok((doc, file))
+}
+
+/// 规范、计划、样式这些 JSON 参数读不进来：报 `bad_spec`，说清哪个参数
+fn bad_json(which: &str, e: serde_json::Error) -> ToolError {
+    ToolError::new(
+        "bad_spec",
+        format!("{which}写得不对（{e}）"),
+        "照工具说明里的字段改了再试（完整的 JSON Schema 在引擎的 tools/schemas/）。",
+        true,
+    )
+}
+
+fn word_format(
+    _: &(),
+    args: &Value,
+    ctx: &Ctx<'_>,
+    _: Option<&Quote>,
+) -> Result<Output, ToolError> {
+    let spec: crate::spec::Spec =
+        serde_json::from_value(args["spec"].clone()).map_err(|e| bad_json("规范（spec）", e))?;
+    let mut plan: crate::plan::Plan = match args.get("plan") {
+        Some(v) if !v.is_null() => {
+            serde_json::from_value(v.clone()).map_err(|e| bad_json("计划（plan）", e))?
+        }
+        _ => crate::plan::Plan::default(),
+    };
+    plan.compile().map_err(tool_error)?;
+    let (doc, file) = open_docx(args, ctx, "排")?;
+    let mut out = crate::format::run(&doc, &spec, &plan).map_err(tool_error)?;
+    ctx.cancel.check()?;
+    let Some(bytes) = out.bytes.take() else {
+        let list: Vec<String> = out
+            .problems
+            .iter()
+            .take(10)
+            .map(|p| format!("- {}：{}（{}）", p.part, p.kind, p.detail))
+            .collect();
+        return Err(ToolError::new(
+            "verify_failed",
+            format!(
+                "排出的文件核对不过，没有交出文件。保真问题 {} 处：\n{}",
+                out.problems.len(),
+                list.join("\n")
+            ),
+            Error::VerifyFailed(String::new()).hint(),
+            false,
+        ));
+    };
+    let (name, mime) = edited_name(args["name"].as_str(), &file);
+    let mut text = out.markdown.trim_end().to_string();
+    let _ = write!(
+        text,
+        "\n\n---\n\n排好的「{name}」在附件里，存到哪由用户定；原文件没动。目录、页码引用这些域显示的页码是旧的，要在 Word 里更新域（全选后按 F9）{}。",
+        if spec.update_fields_on_open {
+            "，这份规范打开了 update_fields_on_open，Word 打开时会自己更新"
+        } else {
+            ""
+        }
+    );
+    let data = json!({
+        "name": name,
+        "bytes": bytes.len(),
+        "report": serde_json::to_value(&out.report).map_err(|_| ToolError::of("internal"))?,
+        "checks": serde_json::to_value(&out.checks).map_err(|_| ToolError::of("internal"))?,
+        "failed": out.failed(),
+    });
+    Ok(Output {
+        text,
+        data,
+        attachments: vec![Attachment {
+            filename: name,
+            mime_type: mime.into(),
+            content: AttachmentContent::Bytes(bytes),
+        }],
+        ..Output::default()
+    })
+}
+
+fn word_check(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Output, ToolError> {
+    use crate::checks::{self, Kind};
+    let items: Vec<(Kind, Option<f64>, Option<f64>)> = match args["items"].as_array() {
+        Some(list) if !list.is_empty() => list
+            .iter()
+            .map(|i| {
+                let kind: Kind = serde_json::from_value(i["kind"].clone()).map_err(|_| {
+                    ToolError::new(
+                        "bad_args",
+                        format!("不认得的检查项：{}", i["kind"]),
+                        "kind 只能是 abstract_zh_chars、keywords_count、references_count、caption_by_chapter、word_count。",
+                        true,
+                    )
+                })?;
+                Ok((kind, i["min"].as_f64(), i["max"].as_f64()))
+            })
+            .collect::<Result<_, ToolError>>()?,
+        _ => [
+            Kind::AbstractZhChars,
+            Kind::KeywordsCount,
+            Kind::ReferencesCount,
+            Kind::CaptionByChapter,
+            Kind::WordCount,
+        ]
+        .into_iter()
+        .map(|k| (k, None, None))
+        .collect(),
+    };
+    let (doc, file) = open_docx(args, ctx, "检查")?;
+    let o = doc.outline().map_err(tool_error)?;
+    let mut text = format!("检查了「{}」（只数、不改）：", file_label(&file));
+    let mut list = Vec::new();
+    for (kind, min, max) in items {
+        ctx.cancel.check()?;
+        let out = checks::run(&o, kind, min, max);
+        // 数个数的几项没给范围时只报数，不打勾（图表按章编号不要范围）
+        let judged = kind == Kind::CaptionByChapter || min.is_some() || max.is_some();
+        let mark = match out.ok {
+            Some(true) if judged => " ✓",
+            Some(false) => " ✗",
+            _ => "",
+        };
+        let _ = write!(
+            text,
+            "\n- {}：{}{mark}（{}）",
+            kind.label(),
+            out.value,
+            out.detail.replace("规范没给出范围", "没给范围")
+        );
+        let mut v = serde_json::to_value(&out).map_err(|_| ToolError::of("internal"))?;
+        v["label"] = json!(kind.label());
+        list.push(v);
+    }
+    if list.iter().any(|v| v["ok"].is_null()) {
+        text.push_str("\n没找到的项请用户自己看，或用 word_find 找到位置再告诉用户；不要自己估。");
+    }
+    Ok(Output {
+        text,
+        data: json!({ "items": list }),
+        ..Output::default()
+    })
+}
+
+fn word_style(_: &(), args: &Value, ctx: &Ctx<'_>, _: Option<&Quote>) -> Result<Output, ToolError> {
+    use crate::style::{self, PageSet, StyleSet};
+    let styles: Vec<StyleSet> = match args.get("styles") {
+        Some(v) if !v.is_null() => {
+            serde_json::from_value(v.clone()).map_err(|e| bad_json("样式（styles）", e))?
+        }
+        _ => Vec::new(),
+    };
+    let page: Option<PageSet> = match args.get("page") {
+        Some(v) if !v.is_null() => {
+            Some(serde_json::from_value(v.clone()).map_err(|e| bad_json("页面（page）", e))?)
+        }
+        _ => None,
+    };
+    let (doc, file) = open_docx(args, ctx, "改")?;
+    let out = style::apply(&doc, &styles, page.as_ref()).map_err(tool_error)?;
+    ctx.cancel.check()?;
+    let (name, mime) = edited_name(args["name"].as_str(), &file);
+    let mut text = format!("改好了「{name}」：");
+    if out.parts.is_empty() {
+        text.push_str("样式和页面本来就是这样，文件没有变化。");
+    }
+    let (made, kept): (Vec<_>, Vec<_>) = out.styles.iter().partition(|s| s.created);
+    if !kept.is_empty() {
+        let list: Vec<String> = kept
+            .iter()
+            .map(|s| {
+                if s.asked.eq_ignore_ascii_case(&s.name) {
+                    format!("{}（{} 段在用）", s.name, s.paragraphs)
+                } else {
+                    format!(
+                        "{}（文档里叫 {}，{} 段在用）",
+                        s.asked, s.name, s.paragraphs
+                    )
+                }
+            })
+            .collect();
+        let _ = write!(text, "改了样式 {}。", list.join("、"));
+    }
+    if !made.is_empty() {
+        let list: Vec<String> = made
+            .iter()
+            .map(|s| format!("{}（{}）", s.asked, s.name))
+            .collect();
+        let _ = write!(
+            text,
+            "文档里原来没有、这次新建了 {}（还没有段落用它们）。",
+            list.join("、")
+        );
+    }
+    if out.runs_cleaned + out.paragraphs_cleaned > 0 {
+        let _ = write!(
+            text,
+            "用这些样式的段落里和样式冲突的直接格式清掉了（run {} 处、段落 {} 处），加粗斜体这类有含义的没动。",
+            out.runs_cleaned, out.paragraphs_cleaned
+        );
+    }
+    if out.sections > 0 {
+        let _ = write!(text, "页面改了 {} 节。", out.sections);
+    }
+    let _ = write!(
+        text,
+        "\n核对过了：文字一字不差，样式和页面 {} 项都生效。新文件在附件里，存到哪由用户定；原文件没动。",
+        out.checks.len()
+    );
+    let mut data = serde_json::to_value(&out).map_err(|_| ToolError::of("internal"))?;
+    data["name"] = json!(name);
+    data["bytes"] = json!(out.bytes.len());
+    Ok(Output {
+        text,
+        data,
+        attachments: vec![Attachment {
+            filename: name,
+            mime_type: mime.into(),
+            content: AttachmentContent::Bytes(out.bytes),
+        }],
+        ..Output::default()
+    })
+}
+
+/// 报告里写的文件名（路径的最后一段）
+fn file_label(file: &str) -> &str {
+    file.rsplit(['/', '\\']).next().unwrap_or(file)
 }
 
 #[cfg(test)]
