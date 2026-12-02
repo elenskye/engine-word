@@ -146,6 +146,7 @@ engine-word 是 Peck、Pith、Pomelo 共用的 Word 引擎（独立 Rust 库）�
 
 ## 六、本引擎自己的
 
+- **v0.5.0 的分工**（2026-12-02 站主定，`docs/decisions/0013`，只这一版）：Phase 1–8 由 Peck 或 Codex 实施，**每期 `./scripts/check.sh` 通过后自己 commit**（`v0.5.0: phase N, …`，不署名），不打 tag、不 push；同一时间只有一个在做，靠 `HANDOFF.md` 交接；每期做完就停，等站主说「进入下一期」。Phase 9 本机 Claude 审核、收尾、打 tag。这一版里这条压过「二」里「Codex 不 commit」。每期照 `ROADMAP.md`「v0.5.0」的「实施的 Agent 每期照这个做」。
 - **依赖**：照 Pith docx-engine 现在用的。`zip`（读写 OPC 包）、`quick-xml`（可编辑的 XML 树，没改的按原字节写回）、`roxmltree`（独立核对用的另一个解析器）、`regex`、`serde`、`serde_json`、`sha2`；工具包和 find 用 engine-core。登记在 `THIRD_PARTY.md`。不引 `docx-rs` 这类会整份重写文件的库（它们写回时不保原字节）。
 - **Mac 专属的**（`cfg(target_os = "macos")` 后面，非 Mac 交 `Unsupported`）：
   - 用系统 `textutil` 读 .doc、.rtf 的文字（Pages 走同一条路，读不了就说明）；
